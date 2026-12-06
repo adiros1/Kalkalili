@@ -240,6 +240,7 @@ const dayLabel = d => {
   if (d === `${y.getFullYear()}-${pad(y.getMonth()+1)}-${pad(y.getDate())}`) return 'אתמול';
   return dt.toLocaleDateString('he-IL', {weekday: 'long', day: 'numeric', month: 'long'});
 };
+const dm = d => `${+d.slice(8, 10)}/${+d.slice(5, 7)}`;
 const txKey = t => [t.date, t.amount, t.description, t.account, t.id].join('|');
 const accLabel = a => a.includes('-') ? 'בנק הפועלים' : `כרטיס ••${a.slice(-4)}`;
 function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2200); }
@@ -358,7 +359,7 @@ function loansCard(list){
   const loans = list.filter(t => t.cat === 'הלוואות' && t.amount < 0);
   if (!loans.length) return '';
   const g = {};
-  loans.forEach(t => { const k = t.description; g[k] = g[k] || {sum: 0, acc: t.account}; g[k].sum -= t.amount; });
+  loans.forEach(t => { const k = t.description; g[k] = g[k] || {sum: 0, acc: t.account, date: t.date}; g[k].sum -= t.amount; });
   const rows = Object.entries(g).sort((a, b) => b[1].sum - a[1].sum);
   const total = rows.reduce((s, [, v]) => s + v.sum, 0);
   return `<div class="card">
@@ -368,7 +369,7 @@ function loansCard(list){
       <div><div class="num" style="font-size:26px;font-weight:800">${fmt(total)}</div>
       <div style="font-size:12.5px;color:var(--muted)">${rows.length} החזרים · ${list.length && sumInc(list) ? Math.round(total / sumInc(list) * 100) + '% מההכנסות' : ''}</div></div>
     </div>
-    ${rows.map(([d, v]) => `<div class="kv"><span>${esc(d)} <small style="color:var(--dim)">· ${esc(accLabel(v.acc))}</small></span><b class="num">${fmt(v.sum)}</b></div>`).join('')}
+    ${rows.map(([d, v]) => `<div class="kv"><span>${esc(d)}<div style="font-size:12px;color:var(--dim)">${esc(accLabel(v.acc))} · חויב ב-<span class="num">${dm(v.date)}</span></div></span><b class="num">${fmt(v.sum)}</b></div>`).join('')}
     <div class="kv" style="border-top:2px solid var(--line);font-size:16px"><b>סה"כ</b><b class="num" style="color:var(--red)">${fmt(total)}</b></div>
   </div>`;
 }
@@ -524,8 +525,8 @@ function viewDebts(){
   const totalRem = ds.reduce((s, d) => s + (+d.remaining || 0), 0), totalMon = ds.reduce((s, d) => s + (+d.monthly || 0), 0);
   // החזרים שזוהו אוטומטית בחודש האחרון שיש בו נתונים
   const mk = monthKey(todayStr()), lastMk = inMonth(mk).some(t => t.cat === 'הלוואות') ? mk : prevMonth(mk);
-  const det = {}; inMonth(lastMk).filter(t => t.cat === 'הלוואות' && t.amount < 0).forEach(t => det[t.description] = (det[t.description] || 0) - t.amount);
-  const detTotal = Object.values(det).reduce((s, v) => s + v, 0);
+  const det = {}; inMonth(lastMk).filter(t => t.cat === 'הלוואות' && t.amount < 0).forEach(t => { const x = det[t.description] = det[t.description] || {sum: 0, date: t.date}; x.sum -= t.amount; });
+  const detTotal = Object.values(det).reduce((s, v) => s + v.sum, 0);
   return `
   <div class="card hero">
     <div class="k">יתרת חובות</div>
@@ -541,7 +542,7 @@ function viewDebts(){
       return `<div class="brow" data-debt="${d.id}" style="cursor:pointer">
         <div class="line1"><div class="ico" style="background:#F8717122">🏦</div>
           <div class="grow"><div style="font-weight:700">${esc(d.name)}</div>
-            <div style="font-size:12.5px;color:var(--muted)">${d.lender ? esc(d.lender) + ' · ' : ''}<span class="num">${fmt(d.monthly || 0)}</span> לחודש</div></div>
+            <div style="font-size:12.5px;color:var(--muted)">${d.lender ? esc(d.lender) + ' · ' : ''}<span class="num">${fmt(d.monthly || 0)}</span> לחודש${d.day ? ` · יורד ב-${d.day} לחודש` : ''}</div></div>
           <div style="text-align:left"><b class="num">${fmt(d.remaining || 0)}</b><div style="font-size:11.5px;color:var(--muted)">נשאר</div></div></div>
         ${paidP !== null ? `<div class="bar"><div style="width:${paidP * 100}%;background:linear-gradient(90deg,var(--accent),var(--accent2))"></div></div>` : ''}
         ${n ? `<div class="left"><span>${n} תשלומים${d.left ? '' : ' (בערך)'}</span><span>מסתיים ב${endLabel(n)}</span></div>` : ''}
@@ -550,7 +551,7 @@ function viewDebts(){
     <button class="btn" style="margin-top:12px" data-debt="__new">+ הלוואה / חוב</button>
   </div>
   ${Object.keys(det).length ? `<div class="card"><h3>החזרים שזוהו בתנועות · ${monthLabel(lastMk)}</h3>
-    ${Object.entries(det).map(([k, v]) => `<div class="kv"><span>${esc(k)}</span><b class="num">${fmt(v)}</b></div>`).join('')}
+    ${Object.entries(det).sort((a, b) => a[1].date.localeCompare(b[1].date)).map(([k, v]) => `<div class="kv"><span>${esc(k)}<div style="font-size:12px;color:var(--dim)">חויב ב-<span class="num">${dm(v.date)}</span> · בכל ${+v.date.slice(8, 10)} לחודש</div></span><b class="num">${fmt(v.sum)}</b></div>`).join('')}
     <div class="kv" style="border-top:2px solid var(--line);font-size:16px"><b>סה"כ החזרים</b><b class="num" style="color:var(--red)">${fmt(detTotal)}</b></div>
     <div style="font-size:12px;color:var(--muted);margin-top:8px">החיובים האלה כבר נספרים בהוצאות. הרשימה למעלה היא למעקב אחרי היתרות.</div></div>` : ''}`;
 }
@@ -610,6 +611,7 @@ function sheetDebt(id){
     <div class="field"><label>שם</label><input id="dName" value="${esc(d.name)}" placeholder="למשל: הלוואה ממקס"></div>
     <div class="field"><label>גוף מלווה (לא חובה)</label><input id="dLender" value="${esc(d.lender)}" placeholder="מקס / בנק הפועלים / אחר"></div>
     <div class="field"><label>החזר חודשי (₪)</label><input id="dMonthly" type="number" inputmode="decimal" value="${d.monthly}"></div>
+    <div class="field"><label>יום חיוב בחודש (לא חובה)</label><input id="dDay" type="number" inputmode="numeric" min="1" max="31" value="${d.day || ''}" placeholder="למשל 10"></div>
     <div class="field"><label>יתרה לסילוק (₪)</label><input id="dRemaining" type="number" inputmode="decimal" value="${d.remaining}"></div>
     <div class="field"><label>סכום ההלוואה המקורי (לא חובה)</label><input id="dOriginal" type="number" inputmode="decimal" value="${d.original}"></div>
     <div class="field"><label>תשלומים שנשארו (לא חובה)</label><input id="dLeft" type="number" inputmode="numeric" value="${d.left}"></div>
@@ -717,7 +719,7 @@ document.addEventListener('click', e => {
     const name = $('dName').value.trim(), monthly = +$('dMonthly').value;
     if (!name || !monthly) { toast('צריך שם והחזר חודשי'); return; }
     const x = {id: d.savedebt === '__new' ? 'd' + Date.now() : d.savedebt, name, lender: $('dLender').value.trim(), monthly,
-      remaining: +$('dRemaining').value || 0, original: +$('dOriginal').value || 0, left: +$('dLeft').value || 0};
+      remaining: +$('dRemaining').value || 0, original: +$('dOriginal').value || 0, left: +$('dLeft').value || 0, day: Math.min(Math.max(+$('dDay').value || 0, 0), 31)};
     const i = state.debts.findIndex(y => y.id === x.id);
     if (i >= 0) state.debts[i] = x; else state.debts.push(x);
     LS.set('debts', state.debts); closeSheet(); render(); return;
