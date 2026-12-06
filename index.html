@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-t';
+const APP_VERSION = '2026.12.06-u';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1133,31 +1133,36 @@ function cycleChips(){
 }
 // חיובים קבועים של מחזור אחד: מה ירד, מה צפוי ומתי (המחזור הקודם משמש כבסיס לתחזית)
 function fixedCycleItems(catsList){
-  const today = todayStr(), now = monthKey(today), isNext = expIsNext();
-  const cur = isNext ? nextMonth(now) : now, ref = isNext ? now : historyMonths().filter(m => m !== now).slice(-1)[0];
-  const items = {};
-  const add = (t, isCur) => {
-    const k = t.cat + '|' + t.description.trim();
-    const x = items[k] = items[k] || {cat: t.cat, desc: t.description.trim(), paid: 0, ref: 0, date: '', refDate: '', how: t.manual ? 'מזומן' : t.isBank ? 'עו"ש' : 'כרטיס ••' + String(t.account).slice(-4)};
-    if (isCur) { if (t.date <= today) { x.paid -= t.amount; x.date = t.date; } else { x.next = t.date; x.ref = Math.max(x.ref, -t.amount); } }
-    else { x.ref -= t.amount; x.refDate = t.date; }
-  };
-  if (ref) inMonth(ref).filter(t => catsList.includes(t.cat) && t.amount < 0).forEach(t => add(t, false));
-  inMonth(cur, true).filter(t => catsList.includes(t.cat) && t.amount < 0).forEach(t => add(t, true));
-  // הוצאות ידניות קבועות (למשל שכירות במזומן) - תמיד מופיעות, עם המועד הקרוב
+  const today = todayStr(), now = monthKey(today), cur = expIsNext() ? nextMonth(now) : now;
+  const a = cycleStartDate(cur), b = addDays(cycleStartDate(nextMonth(cur)), -1);
+  const keyOf = t => t.cat + '|' + t.description.trim();
+  const howOf = t => t.manual ? 'מזומן' : t.isBank ? 'עו"ש' : 'כרטיס ••' + String(t.account).slice(-4);
+  // היום בחודש -> התאריך שלו בתוך המחזור המבוקש
+  const inCycle = day => { for (let d = a; d <= b; d = addDays(d, 1)) if (+d.slice(8, 10) === day) return d; return addDays(b, 0); };
+  const items = {}, all = TX.filter(t => catsList.includes(t.cat) && t.amount < 0);
+  // 1. בסיס: החיובים הקבועים של 45 הימים האחרונים (לא תלוי בתחילת המחזור)
+  const recent = all.filter(t => t.date <= today && t.date > addDays(today, -45) && !(t.date >= a && t.date <= b));
+  const last = {}; recent.forEach(t => { const k = keyOf(t); if (!last[k] || t.date > last[k].date) last[k] = t; });
+  Object.entries(last).forEach(([k, L]) => {
+    const rows = recent.filter(t => keyOf(t) === k && t.date >= addDays(L.date, -3) && t.date <= L.date);
+    const main = rows.reduce((m, t) => -t.amount > -m.amount ? t : m, rows[0]);
+    items[k] = {cat: L.cat, desc: L.description.trim(), paid: 0, ref: -rows.reduce((s, t) => s + t.amount, 0), date: '', next: inCycle(+main.date.slice(8, 10)), how: howOf(L)};
+  });
+  // 2. מה שכבר ירד / רשום בתוך המחזור עצמו
+  all.filter(t => t.date >= a && t.date <= b).forEach(t => {
+    const k = keyOf(t), x = items[k] = items[k] || {cat: t.cat, desc: t.description.trim(), paid: 0, ref: 0, date: '', next: '', how: howOf(t)};
+    if (t.date <= today) { x.paid -= t.amount; x.date = t.date; } else { x.next = t.date; x.ref = Math.max(x.ref, -t.amount); }
+  });
+  // 3. הוצאות ידניות קבועות שלא עוברות בבנק/מזומן (למשל העברה ידנית)
   state.manual.filter(m => m.type === 'expense' && m.recurring && catsList.includes(m.cat)).forEach(m => {
     const k = m.cat + '|' + m.desc.trim(); if (items[k]) return;
-    const nx = manualOccurrences().filter(o => o.id === m.id && monthKey(o.date) === cur)[0];
-    if (!nx) return; // לא חל במחזור הזה
-    items[k] = {cat: m.cat, desc: m.desc.trim(), paid: 0, ref: m.amount, date: '', refDate: '', next: nx ? nx.date : m.date, how: m.method === 'cash' ? 'מזומן' : 'ידני'};
+    const nx = manualOccurrences().filter(o => o.id === m.id && o.date >= a && o.date <= b)[0];
+    if (nx) items[k] = {cat: m.cat, desc: m.desc.trim(), paid: 0, ref: m.amount, date: '', next: nx.date, how: m.method === 'cash' ? 'מזומן' : 'ידני'};
   });
   const list = Object.values(items).map(x => {
     const exp = Math.max(x.ref, x.paid), done = x.paid > 0 && x.paid >= x.ref * .9;
-    let when = x.date || x.next;
-    if (!when && x.refDate) { const d = +x.refDate.slice(8, 10), ym = d >= CS() ? cur : nextMonth(cur); when = `${ym}-${pad(Math.min(d, 28))}`; }
-    if (when && monthKey(when) !== cur) when = '';
-    return {...x, exp, done, when: when || ''};
-  }).filter(x => x.exp >= 1).sort((a, b) => a.when.localeCompare(b.when));
+    return {...x, exp, done, when: x.date || x.next || ''};
+  }).filter(x => x.exp >= 1).sort((p, q) => p.when.localeCompare(q.when));
   return {cur, list, total: list.reduce((s, x) => s + x.exp, 0), paid: list.reduce((s, x) => s + Math.min(x.paid, x.exp), 0)};
 }
 const fixedRow = x => `<div class="kv"><span>${esc(x.desc)}<div style="font-size:11.5px;color:var(--dim)">${x.date ? 'ירד ב-' + dm(x.date) : x.when ? 'צפוי ב-' + dm(x.when) : ''} · ${esc(x.how)}</div></span>
