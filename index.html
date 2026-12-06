@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-c';
+const APP_VERSION = '2026.12.06-d';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1356,8 +1356,33 @@ function wizardCalc(){
 }
 
 // ---------- גיליונות תחתונים ----------
-function openSheet(html){ $('sheet').innerHTML = '<div class="grab"></div>' + html; $('sheet').classList.add('on'); $('scrim').classList.add('on'); }
-function closeSheet(){ $('sheet').classList.remove('on'); $('scrim').classList.remove('on'); }
+// כפתור "אחורה" של הטלפון: סוגר חלון פתוח / חוזר ללשונית הקודמת במקום לצאת מהאפליקציה
+let ignorePop = false;
+const sheetOpen = () => $('sheet').classList.contains('on');
+function openSheet(html){
+  if (!sheetOpen()) history.pushState({...(history.state || {}), sheet: 1}, '');
+  $('sheet').innerHTML = '<div class="grab"></div>' + html; $('sheet').scrollTop = 0;
+  $('sheet').classList.add('on'); $('scrim').classList.add('on');
+}
+function hideSheet(){ $('sheet').classList.remove('on'); $('scrim').classList.remove('on'); }
+function closeSheet(){
+  if (!sheetOpen()) return;
+  hideSheet();
+  if (history.state?.sheet) { ignorePop = true; history.back(); }
+}
+function goTab(tab){
+  // מתוך חלון פתוח: מחליפים את רשומת החלון בלשונית (בלי back אסינכרוני)
+  if (sheetOpen()) { hideSheet(); if (history.state?.sheet) { state.tab = tab; history.replaceState({tab}, ''); window.scrollTo(0, 0); render(); return; } }
+  if (tab === state.tab) { window.scrollTo(0, 0); render(); return; }
+  state.tab = tab; history.pushState({tab}, ''); window.scrollTo(0, 0); render();
+}
+window.addEventListener('popstate', e => {
+  if (ignorePop) { ignorePop = false; return; }
+  if (sheetOpen()) { hideSheet(); return; }
+  const t = e.state?.tab || 'home';
+  if (t !== state.tab) { state.tab = t; window.scrollTo(0, 0); render(); }
+});
+history.replaceState({tab: 'home'}, '');
 
 function sheetTx(key){
   const t = TX.find(x => txKey(x) === key); if (!t) return;
@@ -1546,9 +1571,9 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-exptab],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
-  if (d.tab) { state.tab = d.tab; window.scrollTo(0, 0); render(); return; }
-  if (d.go) { if (d.sub) state.expTab = d.sub; state.tab = d.go; window.scrollTo(0, 0); render(); return; }
-  if (d.cat) { state.tab = 'tx'; state.catFilter = d.cat; window.scrollTo(0, 0); render(); return; }
+  if (d.tab) { goTab(d.tab); return; }
+  if (d.go) { if (d.sub) state.expTab = d.sub; goTab(d.go); return; }
+  if (d.cat) { state.catFilter = d.cat; goTab('tx'); return; }
   if (d.chip !== undefined) { state.catFilter = d.chip || null; render(); return; }
   if (d.tx) { const t = TX.find(x => txKey(x) === d.tx); if (t?.manual) { const m = state.manual.find(x => x.id === t.mid); if (m) { sheetManual(m.type, m.id); return; } } sheetTx(d.tx); return; }
   if (d.budget) { pickedCat = null; sheetBudget(d.budget); return; }
