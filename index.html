@@ -887,25 +887,24 @@ const planBuffer = inc => Math.round(inc * (+(state.plan?.bufPct ?? 0)) / 100 / 
 // הכנסה צפויה בחודש = הכנסה קבועה (או מה שעודכן לחודש) + הכנסות נוספות שהוזנו
 const regIncome = mk => state.monthInc[mk]?.income ?? state.regInc?.amount ?? state.plan?.income ?? 0;
 const effIncome = mk => regIncome(mk) + manualIncome(mk);
-function monthSaving(mk){
-  const p = state.plan; if (!p) return 0;
-  const inc = effIncome(mk), extraTo = state.monthInc[mk]?.extraTo;
-  if (inc === p.income) return planSaving(p.income);
-  if (inc > p.income && extraTo !== 'budget') return planSaving(p.income) + (inc - p.income);
-  return planSaving(inc);
+// תוכנית החודש: הכנסה -> קודם קבועות (כולל שכירות במזומן), כרית וחיסכון מתוכנן -> מה שנשאר להוצאות משתנות
+function monthPlan(mk){
+  const p = state.plan; if (!p) return {budgets: state.budgets, saving: 0, surplus: 0, inc: effIncome(mk), fixedSum: 0, buf: 0};
+  const inc = effIncome(mk), fixedSum = Object.values(expectedFixed()).reduce((a, b) => a + b, 0);
+  const buf = planBuffer(inc), sav = planSaving(inc), extraTo = state.monthInc[mk]?.extraTo;
+  const avail = inc - fixedSum - buf - sav;
+  const flexCats = Object.keys(state.budgets).filter(c => c !== 'בלתי צפוי' && !FIXED_CATS.includes(c));
+  const flexBase = flexCats.reduce((s, c) => s + state.budgets[c], 0);
+  let f = flexBase > 0 ? Math.max(avail, 0) / flexBase : 0;
+  if (f > 1 && extraTo !== 'budget') f = 1; // עודף לא מנפח את התקציב, אלא אם ביקשת
+  const budgets = Object.fromEntries(Object.entries(state.budgets).filter(([c]) => !FIXED_CATS.includes(c))
+    .map(([c, v]) => [c, c === 'בלתי צפוי' ? buf : Math.floor(v * f / 50) * 50]));
+  const used = Object.values(budgets).reduce((a, b) => a + b, 0);
+  const surplus = Math.max(inc - fixedSum - sav - used, 0);
+  return {budgets, saving: sav, surplus, inc, fixedSum, buf, short: avail < 0 ? -avail : 0};
 }
-// התקציב של חודש מסוים - מותאם להכנסה הצפויה באותו חודש
-function monthBudgets(mk){
-  const p = state.plan; if (!p) return state.budgets;
-  const mi = {income: effIncome(mk), extraTo: state.monthInc[mk]?.extraTo};
-  if (mi.income === p.income) return state.budgets;
-  if (mi.income > p.income && mi.extraTo !== 'budget') return state.budgets; // התוספת הולכת לחיסכון
-  const fixedSum = Object.values(expectedFixed()).reduce((a, b) => a + b, 0);
-  const avail = inc => inc - planSaving(inc) - fixedSum - planBuffer(inc);
-  const base = avail(p.income); if (base <= 0) return state.budgets;
-  const f = Math.max(avail(mi.income), 0) / base;
-  return Object.fromEntries(Object.entries(state.budgets).map(([c, v]) => [c, c === 'בלתי צפוי' ? planBuffer(mi.income) : Math.round(v * f / 50) * 50]));
-}
+const monthSaving = mk => monthPlan(mk).saving;
+const monthBudgets = mk => monthPlan(mk).budgets;
 function sheetMonthInc(){
   const mk = monthKey(todayStr()) === state.month ? state.month : state.month;
   const p = state.plan, mi = state.monthInc[mk] || {};
@@ -971,7 +970,11 @@ function viewBudget(){
     ${state.plan ? `<div style="margin-top:12px;font-size:13px;color:var(--muted);display:flex;justify-content:space-between;align-items:center">
       <span>💰 הכנסה צפויה ב${HEB_MONTHS[+state.month.slice(5) - 1]}: <b class="num" style="color:var(--text)">${fmt(effIncome(state.month))}</b>${effIncome(state.month) !== state.plan.income ? ` <span style="color:${effIncome(state.month) > state.plan.income ? 'var(--green)' : 'var(--red)'}">(${effIncome(state.month) > state.plan.income ? '+' : '-'}${fmt(effIncome(state.month) - state.plan.income)})</span>` : ''}</span>
       <a data-act="monthinc" style="color:var(--accent2);cursor:pointer">שינוי</a></div>
-      <div style="margin-top:6px;font-size:13px;color:var(--muted)">🐷 חיסכון מתוכנן: <b class="num" style="color:var(--green)">${fmt(monthSaving(state.month))}</b></div>` : ''}
+      ${(() => { const mp = monthPlan(state.month); return `
+      <div style="margin-top:6px;font-size:13px;color:var(--muted)">🔒 קבועות (כולל שכירות): <b class="num" style="color:var(--text)">${fmt(mp.fixedSum)}</b></div>
+      ${mp.saving ? `<div style="margin-top:6px;font-size:13px;color:var(--muted)">🐷 חיסכון מתוכנן: <b class="num" style="color:var(--green)">${fmt(mp.saving)}</b></div>` : ''}
+      ${mp.surplus >= 50 ? `<div style="margin-top:6px;font-size:13px;color:var(--muted)">✨ עודף לא מוקצה: <b class="num" style="color:var(--green)">${fmt(mp.surplus)}</b> <span style="color:var(--dim)">- אפשר להעביר לחיסכון</span></div>` : ''}
+      ${mp.short ? `<div class="pill bad" style="margin-top:8px;white-space:normal">חסרים ${fmt(mp.short)} כדי לכסות את הקבועות והחיסכון</div>` : ''}`; })()}` : ''}
     <button class="btn" style="margin-top:16px" data-act="wizard">✨ ${totalB ? 'בנה תקציב מחדש' : 'בנה לי תקציב'}</button>
   </div>
   ${fixedCats.length ? `<div class="card">
