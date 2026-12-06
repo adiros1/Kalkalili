@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-u';
+const APP_VERSION = '2026.12.07-a';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -967,7 +967,7 @@ const effIncome = mk => regIncome(mk) + manualIncome(mk);
 // תוכנית החודש: הכנסה -> קודם קבועות (כולל שכירות במזומן), כרית וחיסכון מתוכנן -> מה שנשאר להוצאות משתנות
 function monthPlan(mk){
   const p = state.plan; if (!p) return {budgets: state.budgets, saving: 0, surplus: 0, inc: effIncome(mk), fixedSum: 0, buf: 0};
-  const inc = effIncome(mk), fixedSum = Object.values(expectedFixed()).reduce((a, b) => a + b, 0);
+  const inc = effIncome(mk), fixedSum = Object.values(expectedFixed(mk)).reduce((a, b) => a + b, 0);
   const buf = planBuffer(inc), pay = planPayoff(), extraTo = state.monthInc[mk]?.extraTo;
   const sav = planSaving(inc) + (state.plan.payoff && !pay ? state.plan.payoff : 0);
   const avail = inc - fixedSum - buf - sav - pay;
@@ -1027,7 +1027,7 @@ function viewBudget(){
   const list = inMonth(state.month), spent = Object.fromEntries(byCat(list));
   const B = monthBudgets(state.month), mi = state.monthInc[state.month];
   // קבועות: לא מגדירים - נמשכות מהנתונים
-  const exp = expectedFixed();
+  const exp = expectedFixed(state.month);
   const fixedCats = FIXED_CATS.filter(c => exp[c] || spent[c]);
   const fixedExp = fixedCats.reduce((s, c) => s + Math.max(exp[c] || 0, spent[c] || 0), 0);
   const fixedPaid = fixedCats.reduce((s, c) => s + (spent[c] || 0), 0);
@@ -1132,8 +1132,8 @@ function cycleChips(){
     <button class="chip ${n ? 'on' : ''}" data-expcyc="next">המחזור הבא · <span dir="ltr">${cycleRange(nextMonth(now))}</span></button></div>`;
 }
 // חיובים קבועים של מחזור אחד: מה ירד, מה צפוי ומתי (המחזור הקודם משמש כבסיס לתחזית)
-function fixedCycleItems(catsList){
-  const today = todayStr(), now = monthKey(today), cur = expIsNext() ? nextMonth(now) : now;
+function fixedCycleItems(catsList, mk){
+  const today = todayStr(), now = monthKey(today), cur = mk || (expIsNext() ? nextMonth(now) : now);
   const a = cycleStartDate(cur), b = addDays(cycleStartDate(nextMonth(cur)), -1);
   const keyOf = t => t.cat + '|' + t.description.trim();
   const howOf = t => t.manual ? 'מזומן' : t.isBank ? 'עו"ש' : 'כרטיס ••' + String(t.account).slice(-4);
@@ -1250,7 +1250,7 @@ function forecastData(mk){
   manualOccurrences().filter(o => o.type === 'income' && o.date >= a && o.date <= b).forEach(o => inItems.push({desc: o.desc, amount: o.amount, date: o.date, cash: o.method === 'cash'}));
   inItems.sort((x, y) => x.date.localeCompare(y.date));
   const inSum = inItems.reduce((s, i) => s + i.amount, 0);
-  const fixed = expectedFixed(), fixedSum = Object.values(fixed).reduce((s, v) => s + v, 0);
+  const fixed = expectedFixed(mk), fixedSum = Object.values(fixed).reduce((s, v) => s + v, 0);
   const B = monthBudgets(mk), varSum = Object.values(B).reduce((s, v) => s + v, 0);
   const mp = monthPlan(mk), sav = mp.saving, pay = mp.payoff, outSum = fixedSum + varSum;
   return {mk, inItems, inSum, fixed, fixedSum, B, varSum, sav, pay, outSum, left: inSum - outSum - sav - pay};
@@ -1554,13 +1554,10 @@ function historyMonths(){
   const c = monthsAvailable().filter(m => m <= cur).sort((x, y) => days(y) - days(x));
   return c.length ? [c[0]] : [];
 }
-// הוצאות קבועות צפויות - לפי החודש המלא האחרון (הלוואות, ביטוח, מנויים...)
-function expectedFixed(){
-  const m = historyMonths().slice(-1)[0];
-  const out = m ? Object.fromEntries(byCat(inMonth(m)).filter(([c]) => FIXED_CATS.includes(c))) : {};
-  // הוצאות ידניות חוזרות (למשל שכירות במזומן) שעוד לא היו בחודש הייחוס
-  state.manual.filter(x => x.type === 'expense' && x.recurring && FIXED_CATS.includes(x.cat) && (!m || monthKey(x.date) > m))
-    .forEach(x => out[x.cat] = (out[x.cat] || 0) + x.amount);
+// הוצאות קבועות צפויות במחזור (הלוואות, שכירות, ביטוח, מנויים...) - לפי 45 הימים האחרונים + מה שכבר ירד במחזור
+function expectedFixed(mk){
+  const out = {};
+  fixedCycleItems(FIXED_CATS, mk || monthKey(todayStr())).list.forEach(x => out[x.cat] = (out[x.cat] || 0) + x.exp);
   return out;
 }
 function budgetPlan(income, mode, custom, bufPct, payMode, payCustom){
