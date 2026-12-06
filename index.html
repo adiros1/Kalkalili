@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-i';
+const APP_VERSION = '2026.12.06-j';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -610,9 +610,10 @@ function depositCard(){
   const cashIn = occ.filter(o => o.type === 'income' && o.date > today && o.date <= d15).reduce((s, o) => s + o.amount, 0);
   const cashOut = occ.filter(o => o.type === 'expense' && o.date > today && o.date <= d15).reduce((s, o) => s + o.amount, 0);
   const cashAfter = cb.bal + cashIn - cashOut;
-  const needZero = Math.max(0, Math.ceil(-min.bal / 50) * 50);
-  const lim = state.limits.bank || 0, needLimit = lim ? Math.max(0, Math.ceil((-min.bal - lim) / 50) * 50) : 0;
-  const canGive = Math.max(Math.floor(cashAfter / 50) * 50, 0);
+  // סכומים מדויקים לשקל
+  const needZero = Math.max(0, Math.ceil(-min.bal));
+  const lim = state.limits.bank || 0, needLimit = lim ? Math.max(0, Math.ceil(-min.bal - lim)) : 0;
+  const canGive = Math.max(Math.floor(cashAfter), 0);
   // מתי צריך להפקיד: לפני היום הראשון שבו היתרה יורדת מתחת ליעד
   const firstBelow = target => { let b = cf.now; if (b < target) return today; for (const e of cf.events.filter(e => e.date <= d15)) { b += e.amount; if (b < target) return e.date; } return null; };
   const by = d => !d ? '' : d <= today ? 'עד היום' : `עד ${dayLabel(addDays(d, -1))}`;
@@ -634,7 +635,7 @@ function depositCard(){
     const full = Math.min(needZero, canGive);
     if (full > needLimit) {
       const save = Math.round(full * 0.12 / 365 * 20);
-      rec += card(`💡 ${needLimit ? 'אם אפשר - ' : ''}להפקיד <span class="num">${fmt(full)}</span>${needLimit ? '' : ' ' + by(firstBelow(0))}`,
+      rec += card(`💡 ${needLimit ? 'מומלץ - להפקיד יותר ולצמצם את המינוס: עד ' : 'להפקיד '}<span class="num">${fmt(full)}</span>${needLimit ? '' : ' ' + by(firstBelow(0))}`,
         full >= needZero ? `ככה העו"ש לא יורד למינוס עד ה-15 בכלל - בלי ריבית מינוס${save > 5 ? ` (חוסך בערך ${fmt(save)})` : ''}.` : `זה כל המזומן הפנוי. העו"ש עדיין יהיה במינוס, אבל קטן יותר${save > 5 ? ` - חוסך בערך ${fmt(save)} ריבית` : ''}. שים לב - לא יישאר מזומן להוצאות שוטפות.`, full, false);
     }
     if (!rec) rec = `<div class="pill bad" style="white-space:normal;margin-top:8px">אין מזומן פנוי להפקדה אחרי השכירות</div>`;
