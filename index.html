@@ -173,7 +173,16 @@ const CATS = {
   'הכנסות':        {e:'💰', c:'#10B981'},
   'אחר':           {e:'•',  c:'#64748B'}
 };
-const EXPENSE_CATS = Object.keys(CATS).filter(k => k !== 'הכנסות');
+// קטגוריות שהמשתמש הוסיף בעצמו
+const CUSTOM_COLORS = ['#F97316', '#14B8A6', '#EAB308', '#EC4899', '#8B5CF6', '#06B6D4', '#84CC16', '#EF4444'];
+try { Object.assign(CATS, JSON.parse(localStorage.getItem('kesef.customCats') || '{}')); } catch (e) {}
+let EXPENSE_CATS = Object.keys(CATS).filter(k => k !== 'הכנסות');
+function addCustomCat(name, emoji){
+  const custom = LS.get('customCats', {});
+  custom[name] = {e: emoji || '🏷️', c: CUSTOM_COLORS[Object.keys(custom).length % CUSTOM_COLORS.length]};
+  LS.set('customCats', custom); Object.assign(CATS, custom);
+  EXPENSE_CATS = Object.keys(CATS).filter(k => k !== 'הכנסות');
+}
 
 // כללי סיווג לפי שם העסק (הסדר חשוב - הראשון שמתאים מנצח)
 const RULES = [
@@ -213,6 +222,7 @@ const state = {
   cfg: LS.get('cfg', null),            // {url, token}
   cache: LS.get('cache', null),        // {updated, transactions}
   overrides: LS.get('overrides', {}),  // key -> category (תנועה בודדת)
+  notes: LS.get('notes', {}),          // key -> הערה חופשית לתנועה
   merchant: LS.get('merchant', {}),    // שם עסק -> category (כולל תנועות עתידיות)
   budgets: LS.get('budgets', {}),      // category -> amount
   goals: LS.get('goals', []),          // [{id,name,emoji,target,saved}]
@@ -266,7 +276,7 @@ function processData(){
     const cardCharge = !routedLoan && isBank && t.amount < 0 && CARD_CHARGE_RX.test(t.description + ' ' + t.memo);
     const inst = (t.memo || '').match(/(\d+)\s*מתוך\s*(\d+)/);
     const cat = routedLoan && !state.overrides[txKey(t)] && !state.merchant[t.description] ? 'הלוואות' : categorize(t);
-    return {...t, isBank, cardCharge, cat, installment: inst ? `${inst[1]}/${inst[2]}` : null};
+    return {...t, isBank, cardCharge, cat, note: state.notes[txKey(t)] || '', installment: inst ? `${inst[1]}/${inst[2]}` : null};
   }).filter(t => !(state.hideCardCharges && t.cardCharge))
     .sort((a, b) => b.date.localeCompare(a.date));
 }
@@ -311,7 +321,7 @@ function txRow(t){
     <div class="ico" style="background:${c.c}22">${c.e}</div>
     <div class="grow">
       <div class="d">${esc(t.description)}${t.installment ? `<span class="tag">${t.installment}</span>` : ''}</div>
-      <div class="m">${t.date > todayStr() ? '<b style="color:#FBBF24;font-weight:600">עתידי</b> · ' : ''}${esc(t.cat)} · ${esc(accLabel(t.account))}</div>
+      <div class="m">${t.note ? `📝 ${esc(t.note)} · ` : ''}${t.date > todayStr() ? '<b style="color:#FBBF24;font-weight:600">עתידי</b> · ' : ''}${esc(t.cat)} · ${esc(accLabel(t.account))}</div>
     </div>
     <div class="a num ${t.amount > 0 ? 'in' : ''}">${t.amount > 0 ? '+' : ''}${fmt2(t.amount)}</div>
   </div>`;
@@ -439,7 +449,7 @@ function viewTx(){
   const q = state.search.trim().toLowerCase();
   let list = inMonth(state.month, true);
   if (state.catFilter) list = list.filter(t => t.cat === state.catFilter);
-  if (q) list = list.filter(t => (t.description + ' ' + t.memo + ' ' + t.cat).toLowerCase().includes(q) || String(Math.abs(t.amount)).includes(q));
+  if (q) list = list.filter(t => (t.description + ' ' + t.memo + ' ' + t.cat + ' ' + t.note).toLowerCase().includes(q) || String(Math.abs(t.amount)).includes(q));
   const cats = [...new Set(inMonth(state.month, true).map(t => t.cat))];
   const groups = {};
   list.forEach(t => (groups[t.date] = groups[t.date] || []).push(t));
@@ -574,6 +584,15 @@ function sheetTx(key){
     <div style="margin-top:14px;font-weight:700">קטגוריה</div>
     <div class="muted">השינוי יחול רק על התנועה הזו</div>
     <div class="catgrid">${Object.keys(CATS).map(c => `<button class="${t.cat === c ? 'on' : ''}" data-setcat="${esc(c)}"><b>${CATS[c].e}</b>${esc(c)}</button>`).join('')}</div>
+    <button class="btn ghost" data-newcat="1" style="margin-bottom:12px">+ קטגוריה חדשה</button>
+    <div id="newCatBox" style="display:none;margin-bottom:12px">
+      <div style="display:flex;gap:8px">
+        <div class="field" style="flex:1;margin:0"><input id="ncName" placeholder="שם, למשל: דוחות"></div>
+        <div class="field" style="width:70px;margin:0"><input id="ncEmoji" placeholder="🚓" maxlength="4" style="text-align:center"></div>
+      </div>
+      <button class="btn" data-addcat="1" style="margin-top:8px">הוספה</button>
+    </div>
+    <div class="field"><label>הערה (לא חובה)</label><input id="txNote" value="${esc(t.note)}" placeholder="למשל: דוח חניה"></div>
     <button class="btn" data-savecat="1">שמירה לתנועה הזו</button>
     <button class="btn ghost" style="margin-top:10px" data-applyall="1">שמירה לכל התנועות מ"${esc(t.description.slice(0, 18))}"</button>`);
   $('sheet').dataset.key = key;
@@ -701,10 +720,16 @@ function timeAgo(iso){
   return `לפני ${Math.round(h / 24)} ימים`;
 }
 
+function saveNote(key){
+  const v = ($('txNote')?.value || '').trim();
+  if (v) state.notes[key] = v; else delete state.notes[key];
+  LS.set('notes', state.notes);
+}
+
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.tab) { state.tab = d.tab; window.scrollTo(0, 0); render(); return; }
@@ -731,16 +756,26 @@ document.addEventListener('click', e => {
   }
   if (d.deldebt) { state.debts = state.debts.filter(y => y.id !== d.deldebt); LS.set('debts', state.debts); closeSheet(); render(); return; }
 
+  if (d.newcat) { const b = $('newCatBox'); b.style.display = b.style.display === 'none' ? 'block' : 'none'; if (b.style.display === 'block') $('ncName').focus(); return; }
+  if (d.addcat) {
+    const name = $('ncName').value.trim(); if (!name) { toast('צריך שם לקטגוריה'); return; }
+    if (CATS[name]) { toast('הקטגוריה כבר קיימת'); return; }
+    const key = $('sheet').dataset.key, note = $('txNote').value;
+    addCustomCat(name, $('ncEmoji').value.trim());
+    sheetTx(key); $('txNote').value = note;
+    $('sheet').querySelectorAll('[data-setcat]').forEach(b => b.classList.toggle('on', b.dataset.setcat === name));
+    toast(`הקטגוריה "${name}" נוספה`); return;
+  }
   if (d.setcat) { $('sheet').querySelectorAll('[data-setcat]').forEach(b => b.classList.toggle('on', b === el)); return; }
   if (d.savecat) {
     const key = $('sheet').dataset.key, sel = $('sheet').querySelector('.catgrid button.on')?.dataset.setcat;
     if (sel) { state.overrides[key] = sel; LS.set('overrides', state.overrides); }
-    processData(); closeSheet(); render(); toast('הקטגוריה עודכנה'); return;
+    saveNote(key); processData(); closeSheet(); render(); toast('נשמר'); return;
   }
   if (d.applyall) {
     const key = $('sheet').dataset.key, t = TX.find(x => txKey(x) === key);
     const sel = $('sheet').querySelector('.catgrid button.on')?.dataset.setcat || t.cat;
-    state.merchant[t.description] = sel; LS.set('merchant', state.merchant);
+    state.merchant[t.description] = sel; LS.set('merchant', state.merchant); saveNote(key);
     // מנקה שינויים בודדים של אותו עסק כדי שהכלל החדש יחול על כולם
     (state.cache.transactions || []).filter(x => x.description === t.description).forEach(x => delete state.overrides[txKey(x)]);
     LS.set('overrides', state.overrides); processData(); closeSheet(); render(); toast('נשמר - גם לחיובים הבאים מהעסק הזה'); return;
