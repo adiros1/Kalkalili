@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-j';
+const APP_VERSION = '2026.12.06-k';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -452,7 +452,7 @@ function viewHome(){
     <div style="color:var(--muted);font-size:13.5px;margin:4px 0 12px">צפויה החודש הכנסה רגילה של <span class="num">${fmt(state.regInc?.amount ?? state.plan.income)}</span>, או שמשהו שונה?</div>
     <div class="row2" style="margin:0"><button class="btn" data-act="incnormal">כרגיל ✓</button><button class="btn ghost" data-act="monthinc">שונה החודש</button></div>
   </div>` : ''}
-  ${mk === monthKey(todayStr()) ? balanceCard() + depositCard() + coachCard() + milestonesCard() + limitsCard() : ''}
+  ${mk === monthKey(todayStr()) ? balanceCard() + coachCard() + milestonesCard() : ''}
   <div class="card hero">
     <div class="k">הוצאות שעשית ב${HEB_MONTHS[+mk.slice(5) - 1]}${mk === monthKey(todayStr()) ? ' עד היום' : ''}</div>
     <div class="big num">${fmt(exp)}</div>
@@ -1631,7 +1631,7 @@ function viewSetup(){
 }
 
 // ---------- רינדור ראשי ----------
-const TABS = [['home', '🏠', 'בית'], ['summary', '📊', 'סיכום'], ['tx', '📋', 'תנועות'], ['budget', '🎯', 'תקציב'], ['income', '💰', 'הכנסות'], ['debts', '💸', 'הוצאות'], ['goals', '🐷', 'יעדים']];
+const TABS = [['home', '🏠', 'בית'], ['tx', '📋', 'תנועות'], ['budget', '🎯', 'תקציב'], ['income', '💰', 'הכנסות'], ['debts', '💸', 'הוצאות'], ['goals', '🐷', 'יעדים'], ['summary', '📊', 'סיכום']];
 function render(){
   if (!state.cfg) return viewSetup();
   const months = monthsAvailable();
