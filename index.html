@@ -1048,13 +1048,14 @@ function viewBudget(){
   <div class="card">
     <h3>הוצאות משתנות</h3>
     ${cats.map(c => {
-      const b = B[c] || 0, s = spent[c] || 0, p = b ? s / b : 0;
-      const col = !b ? CATS[c].c : p > 1 ? 'var(--red)' : p > .8 ? 'var(--amber)' : 'var(--green)';
-      return `<div class="brow" data-budget="${esc(c)}" style="cursor:pointer">
+      const b = B[c] || 0, s = spent[c] || 0, p = b ? s / b : (s > 0 ? 2 : 0);
+      const col = p > 1 ? 'var(--red)' : p > .8 ? 'var(--amber)' : 'var(--green)';
+      const sub = b ? `${p > 1 ? '<span style="color:var(--red)">חריגה ' + fmt(s - b) + '</span> · ' : ''}מתוך <span class="num">${fmt(b)}</span>` : (s > 0 ? '<span style="color:var(--red)">אין תקציב החודש</span>' : 'אין תקציב');
+      return `<div class="brow" data-catdetail="${esc(c)}" style="cursor:pointer">
         <div class="line1"><div class="ico" style="background:${CATS[c].c}22">${CATS[c].e}</div>
-          <div class="grow"><div style="font-weight:600">${esc(c)}</div>
-          <div class="bar"><div style="width:${b ? Math.min(p * 100, 100) : 0}%;background:${col}"></div></div></div>
-          <div style="text-align:left"><b class="num">${fmt(s)}</b><div style="font-size:11.5px;color:var(--muted)">${b ? 'מתוך <span class="num">' + fmt(b) + '</span>' : 'הגדר ✎'}</div></div>
+          <div class="grow"><div style="font-weight:600">${esc(c)} <span style="font-size:11px;color:var(--dim)">${b && p <= 1 ? Math.round(p * 100) + '%' : ''}</span></div>
+          <div class="bar"><div style="width:${Math.min(p * 100, 100)}%;background:${col}"></div></div></div>
+          <div style="text-align:left"><b class="num">${fmt(s)}</b><div style="font-size:11.5px;color:var(--muted)">${sub}</div></div>
         </div></div>`;
     }).join('') || '<div class="empty">אין נתונים לחודש הזה</div>'}
     <button class="btn ghost" style="margin-top:12px" data-budget="__new">+ תקציב לקטגוריה נוספת</button>
@@ -1385,6 +1386,27 @@ function sheetTx(key){
   $('sheet').dataset.key = key;
 }
 
+function sheetCatDetail(c){
+  const list = inMonth(state.month).filter(t => t.cat === c && t.amount < 0);
+  const B = monthBudgets(state.month), b = B[c] || 0, s = list.reduce((a, t) => a - t.amount, 0);
+  const g = {}; list.forEach(t => { const x = g[t.description] = g[t.description] || {n: 0, sum: 0}; x.n++; x.sum -= t.amount; });
+  const rows = Object.entries(g).sort((a, b) => b[1].sum - a[1].sum);
+  const isCur = state.month === monthKey(todayStr()), left = cycleLen(state.month) - cycleDay(todayStr()) + 1;
+  const p = b ? s / b : (s ? 2 : 0), col = p > 1 ? 'var(--red)' : p > .8 ? 'var(--amber)' : 'var(--green)';
+  openSheet(`<h2>${CATS[c]?.e || ''} ${esc(c)}</h2>
+    <div class="muted">${monthLabel(state.month)}${CS() > 1 ? ' · ' + cycleRange(state.month) : ''}</div>
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;margin:12px 0 4px">
+      <div><div style="font-size:12.5px;color:var(--muted)">הוצאת</div><div class="num" style="font-size:28px;font-weight:800">${fmt(s)}</div></div>
+      <div style="text-align:left"><div style="font-size:12.5px;color:var(--muted)">תקציב</div><div class="num" style="font-size:20px;font-weight:700">${b ? fmt(b) : '—'}</div></div>
+    </div>
+    <div class="bar" style="height:10px"><div style="width:${Math.min(p * 100, 100)}%;background:${col}"></div></div>
+    <div style="font-size:13px;color:var(--muted);margin-top:8px">${b ? (s > b ? `<span style="color:var(--red)">חריגה של ${fmt(s - b)}</span>` : `נשאר ${fmt(b - s)}${isCur && left > 0 ? ` · כ-${fmt((b - s) / left)} ליום` : ''}`) : 'אין תקציב לקטגוריה הזו בחודש הזה'}</div>
+    <button class="btn ghost" style="margin-top:12px" data-budget="${esc(c)}">✎ שינוי תקציב</button>
+    ${rows.length ? `<div style="font-weight:700;margin:16px 0 4px">לפי מקום</div>
+    ${rows.map(([d, v]) => `<div class="kv"><span>${esc(d)}<div style="font-size:11.5px;color:var(--dim)">${v.n} ${v.n === 1 ? 'פעם' : 'פעמים'}</div></span><b class="num">${fmt(v.sum)}</b></div>`).join('')}
+    <div style="font-weight:700;margin:16px 0 0">כל התנועות</div>
+    ${list.map(t => txRow(t).replace('<div class="m">', `<div class="m">${dm(t.date)} · `)).join('')}` : '<div class="empty">אין הוצאות בקטגוריה הזו</div>'}`);
+}
 function sheetBudget(cat){
   const isNew = cat === '__new';
   const options = EXPENSE_CATS.filter(c => !state.budgets[c] && !FIXED_CATS.includes(c));
@@ -1519,7 +1541,7 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-miextra],[data-savemi],[data-insight],[data-exptab],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-exptab],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.tab) { state.tab = d.tab; window.scrollTo(0, 0); render(); return; }
@@ -1547,6 +1569,7 @@ document.addEventListener('click', e => {
   if (d.deldebt) { state.debts = state.debts.filter(y => y.id !== d.deldebt); LS.set('debts', state.debts); closeSheet(); render(); return; }
 
   if (d.insight !== undefined) { sheetInsight(+d.insight); return; }
+  if (d.catdetail) { sheetCatDetail(d.catdetail); return; }
   if (d.exptab) { state.expTab = d.exptab; render(); return; }
   if (d.addmanual) { sheetManual(d.addmanual); return; }
   if (d.manual) { const m = state.manual.find(x => x.id === d.manual); if (m) sheetManual(m.type, m.id); return; }
