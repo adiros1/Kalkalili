@@ -193,8 +193,8 @@ const RULES = [
   ['בריאות',      /סופר.?פארם|super.?pharm|מכבי|כללית|מאוחדת|לאומית|בית מרקחת|pharm|רופא|שיניים|אופטי/i],
   ['אוכל בחוץ',   /wolt|וולט|תן ביס|10bis|cibus|סיבוס|מסעד|קפה|cafe|coffee|pizza|פיצה|בורגר|burger|mcdonald|מקדונלד|שווארמ|סושי|aroma|ארומה|גרג|לנדוור|פאב|bar |domino|דומינו/i],
   ['דלק ותחבורה', /סונול|sonol|(^|\s)פז(\s|$)|\bpaz\b|דלק|דור אלון|yellow|gett|uber|רב.?קו|rav.?kav|מונית|חני[הי]|חניון|פנגו|pango|cellopark|סלופארק|כביש 6|רכבת|אגד|מוסך|טסט/i],
+  ['תקשורת',      /סלקום|cellcom|פרטנר|partner|(^|\s)הוט|\bhot\b|בזק|bezeq|\byes\b|^יס\b|(^|\s)יס(\s|$)|די\.?בי\.?אס|גולן|פלאפון|pelephone|we4g|wecom|אקספון|xfone|019|012|014|013|018|רימון תקשורת|רמי לוי תקשורת|הוט מובייל|סלקום tv|partner tv|נטוויז'?ן|netvision|סלולר|שירותי תקשורת|אינטרנט/i],
   ['מנויים',      /spotify|netflix|claude|openai|chatgpt|apple\.com|icloud|youtube|bumble|disney|google|ג'?ים|gym|הולמס|holmes/i],
-  ['תקשורת',      /סלקום|cellcom|פרטנר|partner|הוט|hot mobile|בזק|bezeq|\byes\b|גולן|we4g|019|012|רמי לוי תקשורת/i],
   ['סופר',        /שופרסל|רמי לוי|יוחננוף|ויקטורי|אושר עד|מגה|יינות ביתן|טיב טעם|carrefour|קרפור|am:?pm|סופר|מרקט|מכולת|חצי חינם|קשת טעמים|פרש מרקט/i],
   ['קניות',       /aliexpress|amazon|shein|temu|ebay|זארה|zara|h&m|קסטרו|castro|פוקס|fox|מקס סטוק|max stock|ksp|באג|איי מול|terminal x|טרמינל/i],
   ['בית',         /ikea|איקאה|\bace\b|אייס|הום סנטר|חשמל|מקורות|תאגיד מים|עירי|ארנונה|ועד בית|אמישראגז|פזגז|סופרגז|ריהוט/i],
@@ -470,6 +470,19 @@ function viewTx(){
     : '<div class="empty">לא נמצאו תנועות</div>'}`;
 }
 
+// פירוט ספקים בתוך קטגוריה קבועה (למשל תקשורת: יס, בזק, פרטנר)
+function fixedBreakdown(cat){
+  const ref = historyMonths().slice(-1)[0];
+  const g = {};
+  [...(ref ? inMonth(ref) : []), ...inMonth(state.month)].filter(t => t.cat === cat && t.amount < 0).forEach(t => {
+    const k = t.description, m = monthKey(t.date);
+    g[k] = g[k] || {}; g[k][m] = (g[k][m] || 0) - t.amount;
+  });
+  const rows = Object.entries(g).map(([k, v]) => [k, v[state.month] || 0, ref ? v[ref] || 0 : 0]);
+  if (rows.length < 1) return '';
+  return `<div style="margin:8px 50px 0 0;font-size:12.5px;color:var(--muted)">${rows.sort((a, b) => Math.max(b[1], b[2]) - Math.max(a[1], a[2])).map(([k, cur, prev]) =>
+    `<div style="display:flex;justify-content:space-between;padding:3px 0"><span>${esc(k)}</span><span class="num">${cur ? fmt(cur) + ' ✓' : prev ? 'צפוי ' + fmt(prev) : ''}</span></div>`).join('')}</div>`;
+}
 function viewBudget(){
   const list = inMonth(state.month), spent = Object.fromEntries(byCat(list));
   // קבועות: לא מגדירים - נמשכות מהנתונים
@@ -504,7 +517,8 @@ function viewBudget(){
           <div class="grow"><div style="font-weight:600">${esc(c)}</div>
           <div class="bar"><div style="width:${Math.min(p * 100, 100)}%;background:${CATS[c].c}"></div></div></div>
           <div style="text-align:left"><b class="num">${fmt(s)}</b><div style="font-size:11.5px;color:var(--muted)">${p >= 1 ? 'שולם ✓' : 'צפוי <span class="num">' + fmt(e) + '</span>'}</div></div>
-        </div></div>`;
+        </div>
+        ${fixedBreakdown(c)}</div>`;
     }).join('')}
   </div>` : ''}
   <div class="card">
