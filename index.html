@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-d';
+const APP_VERSION = '2026.12.06-e';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1141,13 +1141,17 @@ function cashBox(){
 }
 function viewIncome(){
   const mk = monthKey(todayStr()), r = regularIncomeStatus();
-  const occ = manualOccurrences().filter(o => o.type === 'income' && monthKey(o.date) === mk);
+  // המחזור הנוכחי + מה שצפוי להיכנס בשבועות הקרובים (גם אם זה כבר במחזור הבא)
+  const today = todayStr(), soon = addDays(today, 40);
+  const occ = manualOccurrences().filter(o => o.type === 'income' && (monthKey(o.date) === mk || (o.date > today && o.date <= soon)))
+    .filter((o, i, a) => a.findIndex(x => x.key === o.key) === i).sort((a, b) => a.date.localeCompare(b.date));
+  const cashSoon = occ.filter(o => o.method === 'cash' && o.date > today);
   const bankIn = TX.filter(t => t.isBank && t.amount > 0 && monthKey(t.date) === mk);
   const total = (r ? r.amount : 0) + occ.reduce((s, o) => s + o.amount, 0);
   const cb = cashBox();
   return `
   <div class="card hero">
-    <div class="k">הכנסות צפויות ב${HEB_MONTHS[+mk.slice(5) - 1]}</div>
+    <div class="k">הכנסות - החודש והשבועות הקרובים</div>
     <div class="big num pos">${fmt(total)}</div>
     <span class="pill">קבועה <span class="num">${fmt(r ? r.amount : 0)}</span> · נוספות <span class="num">${fmt(total - (r ? r.amount : 0))}</span></span>
   </div>
@@ -1158,7 +1162,7 @@ function viewIncome(){
       : '<div class="empty" style="padding:14px">לחץ "הגדרה" כדי להגדיר את ההכנסה הקבועה</div>'}
   </div>
   <div class="card">
-    <h3>➕ הכנסות נוספות החודש</h3>
+    <h3>➕ הכנסות נוספות</h3>
     ${occ.map(manualRow).join('') || '<div style="color:var(--muted);font-size:13.5px;padding:4px 0 8px">ביטוח לאומי, עבודה מהצד, מזומן... כל מה שלא קבוע</div>'}
     <button class="btn" style="margin-top:10px" data-addmanual="income">+ הכנסה נוספת</button>
   </div>
@@ -1169,6 +1173,7 @@ function viewIncome(){
       <div class="stat"><div class="k">יצא</div><div class="v num neg">${fmt(cb.out)}</div></div>
       <div class="stat"><div class="k">אמור להיות</div><div class="v num">${cb.bal < 0 ? '-' : ''}${fmt(cb.bal)}</div></div>
     </div>
+    ${cashSoon.length ? `<div style="font-size:13px;color:var(--muted);margin-top:10px">⏳ צפוי להיכנס: ${cashSoon.map(o => `<b class="num pos">${fmt(o.amount)}</b> ב-${dm(o.date)}`).join(', ')}</div>` : ''}
     <button class="btn ghost" style="margin-top:12px" data-addmanual="expense">+ הוצאה במזומן</button>
   </div>
   ${bankIn.length ? `<div class="card"><h3>🏦 נכנס לבנק החודש</h3>${bankIn.map(txRow).join('')}</div>` : ''}`;
