@@ -239,6 +239,7 @@ const state = {
   plan: LS.get('plan', null),          // {income, savingMode, saving}
   debts: LS.get('debts', []),          // [{id,name,lender,monthly,remaining,original,left}]
   hideCardCharges: LS.get('hideCardCharges', true),
+  cycleStart: LS.get('cycleStart', 10),
   tab: 'home', month: null, search: '', catFilter: null, loading: false
 };
 
@@ -249,7 +250,14 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const $ = id => document.getElementById(id);
 const pad = n => String(n).padStart(2, '0');
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
-const monthKey = d => d.slice(0, 7);
+// מחזור חודשי: מתחיל ביום שנבחר (למשל 10 לחודש) - "דצמבר" = 10/12 עד 9/1
+const CS = () => Math.min(Math.max(+(state?.cycleStart || 1), 1), 28);
+const calKey = d => d.slice(0, 7);
+const monthKey = d => { const ym = d.slice(0, 7); return +d.slice(8, 10) >= CS() ? ym : prevMonth(ym); };
+const cycleStartDate = mk => `${mk}-${pad(CS())}`;
+const cycleDay = d => Math.round((new Date(d + 'T12:00:00') - new Date(cycleStartDate(monthKey(d)) + 'T12:00:00')) / 864e5) + 1;
+const cycleLen = mk => Math.round((new Date(cycleStartDate(nextMonth(mk)) + 'T12:00:00') - new Date(cycleStartDate(mk) + 'T12:00:00')) / 864e5);
+const cycleRange = mk => { const a = cycleStartDate(mk), b = addDays(cycleStartDate(nextMonth(mk)), -1); return `${+a.slice(8)}/${+a.slice(5, 7)} – ${+b.slice(8)}/${+b.slice(5, 7)}`; };
 const HEB_MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
 const monthLabel = mk => { const [y, m] = mk.split('-'); return `${HEB_MONTHS[+m-1]} ${y}`; };
 const prevMonth = mk => { let [y, m] = mk.split('-').map(Number); m--; if (!m) { m = 12; y--; } return `${y}-${pad(m)}`; };
@@ -298,10 +306,10 @@ function processData(){
 }
 // כל המופעים של רשומות ידניות (רשומה חוזרת נפרסת לכל חודש)
 function manualOccurrences(){
-  const out = [], until = monthKey(addDays(todayStr(), 40));
+  const out = [], until = calKey(addDays(todayStr(), 40));
   state.manual.forEach(m => {
     if (!m.recurring) { out.push({...m, key: 'm_' + m.id}); return; }
-    let mk = monthKey(m.date); const day = +m.date.slice(8, 10);
+    let mk = calKey(m.date); const day = +m.date.slice(8, 10);
     while (mk <= until) {
       const [y, mo] = mk.split('-').map(Number), last = new Date(y, mo, 0).getDate();
       out.push({...m, date: `${mk}-${pad(Math.min(day, last))}`, key: 'm_' + m.id + '_' + mk});
@@ -382,12 +390,12 @@ function donut(entries, total){
 function paceChart(mk){
   const cum = m => {
     const days = new Array(32).fill(0);
-    inMonth(m).filter(t => t.amount < 0).forEach(t => days[+t.date.slice(8, 10)] -= t.amount);
+    inMonth(m).filter(t => t.amount < 0).forEach(t => days[Math.min(cycleDay(t.date), 31)] -= t.amount);
     const out = []; let s = 0; for (let d = 1; d <= 31; d++) { s += days[d]; out.push(s); } return out;
   };
   const cur = cum(mk), prev = cum(prevMonth(mk));
   const isCur = mk === monthKey(todayStr());
-  const lastDay = isCur ? new Date().getDate() : 31;
+  const lastDay = isCur ? cycleDay(todayStr()) : 31;
   const max = Math.max(...cur.slice(0, lastDay), ...prev, 1) * 1.08;
   const W = 320, H = 140;
   const pts = (arr, n) => arr.slice(0, n).map((v, i) => `${(W - (i / 30) * W).toFixed(1)},${(H - v / max * H).toFixed(1)}`).join(' ');
@@ -428,8 +436,8 @@ function viewHome(){
   const exp = sumExp(list), inc = sumInc(list), net = inc - exp;
   const isCur = mk === monthKey(todayStr());
   // השוואה לאותה נקודה בחודש הקודם
-  const dayN = isCur ? new Date().getDate() : 31;
-  const prevSame = sumExp(prevList.filter(t => +t.date.slice(8, 10) <= dayN));
+  const dayN = isCur ? cycleDay(todayStr()) : 31;
+  const prevSame = sumExp(prevList.filter(t => cycleDay(t.date) <= dayN));
   const diff = exp - prevSame;
   const cmp = prevList.length ? `<span class="pill ${diff > 0 ? 'bad' : 'good'}">${diff > 0 ? '▲' : '▼'} <span class="num">${fmt(diff)}</span> ${diff > 0 ? 'יותר' : 'פחות'} מ${isCur ? 'אותה נקודה ב' : ''}חודש שעבר</span>` : '';
   const cats = byCat(list), top = cats.slice(0, 5);
@@ -525,8 +533,8 @@ function nextOccur(day){
 function regularIncomeStatus(){
   const today = todayStr(), cur = monthKey(today);
   if (state.regInc) {
-    const ri = state.regInc, [y, m] = cur.split('-').map(Number), last = new Date(y, m, 0).getDate();
-    const due = `${cur}-${pad(Math.min(ri.day, last))}`, amount = state.monthInc[cur]?.income ?? ri.amount;
+    const cal = calKey(today), ri = state.regInc, [y, m] = cal.split('-').map(Number), last = new Date(y, m, 0).getDate();
+    const due = `${cal}-${pad(Math.min(ri.day, last))}`, amount = state.monthInc[cur]?.income ?? ri.amount;
     const words = ri.desc.split(/\s+/).filter(w => w.length > 2);
     const rec = TX.filter(t => t.isBank && t.amount > 0 && t.date >= addDays(due, -7) && t.date <= addDays(due, 12) && t.date <= today &&
       (Math.abs(t.amount - amount) <= Math.max(50, amount * 0.03) || words.some(w => t.description.includes(w)))).sort((a, b) => b.amount - a.amount)[0];
@@ -638,7 +646,7 @@ function insights(){
   const refCat = Object.fromEntries(byCat(refList));
   const fixed = expectedFixed(), fixedSum = Object.values(fixed).reduce((a, b) => a + b, 0);
   const regInc = regIncome(cur), totalInc = effIncome(cur);
-  const now = new Date(), dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), dayN = now.getDate();
+  const dim = cycleLen(cur), dayN = cycleDay(today);
 
   // 1. הוצאות קבועות מול הכנסה קבועה
   if (regInc && fixedSum > regInc * 0.85) out.push({txs: refList.filter(t => FIXED_CATS.includes(t.cat) && t.amount < 0), lvl: 'bad', icon: '⚖️', title: 'ההוצאות הקבועות אוכלות את ההכנסה הקבועה',
@@ -728,7 +736,7 @@ function insights(){
     tip: 'להתחיל מ-200 ש"ח בחודש, ביום שההכנסה נכנסת. כשזה אוטומטי - לא מרגישים.'});
 
   // 14. חיזוק חיובי
-  const prevSame = sumExp(inMonth(prevMonth(cur)).filter(t => +t.date.slice(8, 10) <= dayN)), curExp = sumExp(inMonth(cur));
+  const prevSame = sumExp(inMonth(prevMonth(cur)).filter(t => cycleDay(t.date) <= dayN)), curExp = sumExp(inMonth(cur));
   if (prevSame && curExp < prevSame * 0.9 && dayN >= 5) out.push({lvl: 'good', icon: '🎉', title: 'מוציא פחות מהחודש שעבר', text: `${fmt(prevSame - curExp)} פחות מאותה נקודה בחודש הקודם.`, tip: 'ממשיכים ככה - וההפרש הזה יכול ללכת ישר לחיסכון.'});
 
   const order = {bad: 0, warn: 1, tip: 2, good: 3};
@@ -1004,8 +1012,7 @@ function viewBudget(){
   const totalB = cats.reduce((s, c) => s + (B[c] || 0), 0);
   const totalS = cats.filter(c => B[c]).reduce((s, c) => s + (spent[c] || 0), 0);
   const isCur = state.month === monthKey(todayStr());
-  const now = new Date(), dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  const daysLeft = isCur ? dim - now.getDate() + 1 : 0;
+  const daysLeft = isCur ? cycleLen(state.month) - cycleDay(todayStr()) + 1 : 0;
   return `
   <div class="card hero">
     <div class="k">נשאר להוצאות משתנות</div>
@@ -1256,11 +1263,16 @@ function coverageStart(){
 }
 function fullMonths(){
   const cur = monthKey(todayStr()), cs = coverageStart();
-  return monthsAvailable().filter(m => m < cur && `${m}-03` >= cs);
+  return monthsAvailable().filter(m => m < cur && addDays(cycleStartDate(m), 2) >= cs);
 }
 function historyMonths(){
   const f = fullMonths();
-  return f.length ? f.slice(-3) : monthsAvailable().filter(m => m < monthKey(todayStr())).slice(-1);
+  if (f.length) return f.slice(-3);
+  // אין עדיין מחזור מלא - לוקחים את המחזור עם הכי הרבה ימי נתונים (כולל הנוכחי)
+  const today = todayStr(), cur = monthKey(today), cs = coverageStart();
+  const days = m => { const a = cycleStartDate(m) > cs ? cycleStartDate(m) : cs, e = addDays(cycleStartDate(nextMonth(m)), -1), b = e < today ? e : today; return (new Date(b) - new Date(a)) / 864e5; };
+  const c = monthsAvailable().filter(m => m <= cur).sort((x, y) => days(y) - days(x));
+  return c.length ? [c[0]] : [];
 }
 // הוצאות קבועות צפויות - לפי החודש המלא האחרון (הלוואות, ביטוח, מנויים...)
 function expectedFixed(){
@@ -1422,6 +1434,8 @@ function sheetSettings(){
     <div class="kv"><span>תנועות שמורות</span><span class="num">${state.cache?.transactions?.length || 0}</span></div>
     <label class="switch"><span>להסתיר חיובי כרטיסים מהבנק<div class="muted">מונע ספירה כפולה של הוצאות</div></span>
       <input type="checkbox" id="hideCC" ${state.hideCardCharges ? 'checked' : ''}></label>
+    <div class="kv"><span>החודש התקציבי מתחיל ב-<div class="muted">ביום הזה התקציב מתאפס (למשל כשהחיובים יורדים)</div></span>
+      <input id="cycleIn" type="number" inputmode="numeric" min="1" max="28" value="${CS()}" style="width:64px;background:var(--card2);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:8px;text-align:center;font-size:15px"></div>
     <button class="btn" style="margin-top:10px" data-act="setbal">🏦 הזנת יתרת עו"ש${state.balance ? ` (עכשיו: ${(state.balance.amount < 0 ? '-' : '') + fmt(state.balance.amount)})` : ''}</button>
     <button class="btn ghost" style="margin-top:10px" data-act="reconnect">שינוי כתובת / מפתח</button>
     <button class="btn ghost" style="margin-top:10px" data-act="resetcats">איפוס קטגוריות ששיניתי</button>`);
@@ -1480,7 +1494,7 @@ function render(){
     </div>
     ${!['goals', 'debts', 'income'].includes(state.tab) ? `<div class="month">
       <button data-act="mprev" ${months.length && state.month <= months[0] ? 'disabled' : ''}>›</button>
-      <div class="lbl">${monthLabel(state.month)}</div>
+      <div class="lbl">${monthLabel(state.month)}${CS() > 1 ? `<div style="font-size:11.5px;color:var(--muted);font-weight:500"><span dir="ltr">${cycleRange(state.month)}</span></div>` : ''}</div>
       <button data-act="mnext" ${months.length && state.month >= months[months.length - 1] ? 'disabled' : ''}>‹</button>
     </div>` : '<div style="height:6px"></div>'}
     <div class="wrap">${view()}</div>
@@ -1666,6 +1680,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => { if (e.target.id === 'wInc' || e.target.id === 'wCustom') wizardCalc(); if (e.target.id === 'miInc') miPreview(); });
 document.addEventListener('change', e => {
+  if (e.target.id === 'cycleIn') { state.cycleStart = Math.min(Math.max(+e.target.value || 1, 1), 28); LS.set('cycleStart', state.cycleStart); state.month = monthKey(todayStr()); processData(); render(); toast(`החודש התקציבי מתחיל עכשיו ב-${state.cycleStart} לחודש`); }
   if (e.target.id === 'hideCC') { state.hideCardCharges = e.target.checked; LS.set('hideCardCharges', state.hideCardCharges); processData(); render(); }
 });
 $('scrim').onclick = closeSheet;
