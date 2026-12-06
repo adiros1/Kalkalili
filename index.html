@@ -226,6 +226,7 @@ const state = {
   merchant: LS.get('merchant', {}),    // שם עסק -> category (כולל תנועות עתידיות)
   budgets: LS.get('budgets', {}),      // category -> amount
   goals: LS.get('goals', []),          // [{id,name,emoji,target,saved}]
+  plan: LS.get('plan', null),          // {income, savingMode, saving}
   debts: LS.get('debts', []),          // [{id,name,lender,monthly,remaining,original,left}]
   hideCardCharges: LS.get('hideCardCharges', true),
   tab: 'home', month: null, search: '', catFilter: null, loading: false
@@ -483,7 +484,9 @@ function viewBudget(){
       <span class="pill ${totalS > totalB ? 'bad' : 'good'}">${totalS > totalB ? 'חריגה של ' + fmt(totalS - totalB) : 'נשאר מתוך ' + fmt(totalB)}</span>
       ${isCur && totalB > totalS ? `<div style="margin-top:12px;font-size:13px;color:var(--muted)">כ-<b class="num" style="color:var(--text)">${fmt((totalB - totalS) / daysLeft)}</b> ליום ב-${daysLeft} הימים שנשארו</div>` : ''}
       <div class="bar" style="height:8px;margin-top:14px"><div style="width:${Math.min(totalS / totalB * 100, 100)}%;background:${totalS > totalB ? 'var(--red)' : 'linear-gradient(90deg,var(--accent),var(--accent2))'}"></div></div>`
-    : `<div style="font-size:18px;font-weight:700;margin:6px 0">עוד לא הגדרת תקציב</div><div style="color:var(--muted);font-size:13.5px">לחץ על קטגוריה למטה כדי לקבוע לה סכום חודשי</div>`}
+    : `<div style="font-size:18px;font-weight:700;margin:6px 0">עוד לא הגדרת תקציב</div><div style="color:var(--muted);font-size:13.5px">אפשר לבנות תקציב אוטומטי לפי ההכנסות וההוצאות שלך</div>`}
+    ${state.plan?.saving ? `<div style="margin-top:12px;font-size:13px;color:var(--muted)">🐷 יעד חיסכון חודשי: <b class="num" style="color:var(--green)">${fmt(state.plan.saving)}</b></div>` : ''}
+    <button class="btn" style="margin-top:16px" data-act="wizard">✨ ${totalB ? 'בנה תקציב מחדש' : 'בנה לי תקציב'}</button>
   </div>
   <div class="card">
     <h3>לפי קטגוריה</h3>
@@ -564,6 +567,74 @@ function viewDebts(){
     ${Object.entries(det).sort((a, b) => a[1].date.localeCompare(b[1].date)).map(([k, v]) => `<div class="kv"><span>${esc(k)}<div style="font-size:12px;color:var(--dim)">חויב ב-<span class="num">${dm(v.date)}</span> · בכל ${+v.date.slice(8, 10)} לחודש</div></span><b class="num">${fmt(v.sum)}</b></div>`).join('')}
     <div class="kv" style="border-top:2px solid var(--line);font-size:16px"><b>סה"כ החזרים</b><b class="num" style="color:var(--red)">${fmt(detTotal)}</b></div>
     <div style="font-size:12px;color:var(--muted);margin-top:8px">החיובים האלה כבר נספרים בהוצאות. הרשימה למעלה היא למעקב אחרי היתרות.</div></div>` : ''}`;
+}
+
+// ---------- בונה תקציב ----------
+// קטגוריות קבועות - לא מקצצים בהן (הלוואות, ביטוח, מנויים...)
+const FIXED_CATS = ['הלוואות', 'ביטוח', 'תקשורת', 'מנויים', 'עמלות'];
+function historyMonths(){
+  const cur = monthKey(todayStr()), ms = monthsAvailable().filter(m => m < cur);
+  return ms.slice(-3); // עד 3 חודשים מלאים אחרונים
+}
+function budgetPlan(income, mode, custom){
+  const ms = historyMonths(), n = ms.length || 1;
+  const avg = {};
+  ms.forEach(m => byCat(inMonth(m)).forEach(([c, v]) => avg[c] = (avg[c] || 0) + v / n));
+  delete avg['העברות'];
+  const saving = mode === 'none' ? 0 : mode === 'custom' ? (+custom || 0) : Math.round(income * (+mode) / 100 / 50) * 50;
+  const up = (v, step) => Math.ceil(v / step) * step, down = (v, step) => Math.floor(v / step) * step;
+  const fixed = Object.entries(avg).filter(([c]) => FIXED_CATS.includes(c)).map(([c, v]) => [c, up(v, 10)]).sort((a, b) => b[1] - a[1]);
+  const fixedSum = fixed.reduce((s, [, v]) => s + v, 0);
+  const flexRaw = Object.entries(avg).filter(([c]) => !FIXED_CATS.includes(c) && v0(avg[c]));
+  function v0(v){ return v >= 20; }
+  const flexAvg = flexRaw.reduce((s, [, v]) => s + v, 0);
+  const available = income - saving - fixedSum;
+  const scale = flexAvg > 0 && available < flexAvg ? Math.max(available, 0) / flexAvg : 1;
+  const flex = flexRaw.map(([c, v]) => [c, scale < 1 ? down(v * scale, 50) : up(v, 50), Math.round(v)]).sort((a, b) => b[1] - a[1]);
+  const flexSum = flex.reduce((s, [, v]) => s + v, 0);
+  return {months: ms, income, saving, fixed, fixedSum, flex, flexSum, flexAvg, scale, left: income - saving - fixedSum - flexSum};
+}
+function avgIncome(){
+  const ms = historyMonths(); if (!ms.length) return 0;
+  return Math.round(ms.reduce((s, m) => s + sumInc(inMonth(m)), 0) / ms.length / 100) * 100;
+}
+function sheetWizard(){
+  const p = state.plan || {};
+  const income = p.income || avgIncome(), mode = p.savingMode || '10', custom = p.saving || '';
+  openSheet(`
+    <h2>✨ בונה התקציב</h2>
+    <div class="muted">לפי ההוצאות שלך ב-${historyMonths().length || 0} החודשים האחרונים</div>
+    <div class="field"><label>הכנסה חודשית נטו (₪)</label><input id="wInc" type="number" inputmode="numeric" value="${income || ''}" placeholder="כמה נכנס בחודש?"></div>
+    <div style="font-size:13px;color:var(--muted);margin-bottom:8px">כמה לחסוך כל חודש?</div>
+    <div class="chips" id="wModes" style="flex-wrap:wrap">
+      ${[['none', 'בלי חיסכון'], ['10', '10%'], ['15', '15%'], ['20', '20%'], ['custom', 'סכום אחר']].map(([k, l]) => `<button class="chip ${mode === k ? 'on' : ''}" data-wmode="${k}">${l}</button>`).join('')}
+    </div>
+    <div class="field" id="wCustomBox" style="display:${mode === 'custom' ? 'block' : 'none'}"><input id="wCustom" type="number" inputmode="numeric" value="${custom}" placeholder="סכום חיסכון חודשי"></div>
+    <div id="wResult"></div>`);
+  $('sheet').dataset.wmode = mode;
+  wizardCalc();
+}
+function wizardCalc(){
+  const income = +$('wInc').value || 0, mode = $('sheet').dataset.wmode, custom = $('wCustom')?.value;
+  const box = $('wResult');
+  if (!income) { box.innerHTML = '<div class="empty">הזן הכנסה חודשית כדי לקבל הצעה</div>'; return; }
+  const r = budgetPlan(income, mode, custom);
+  state._plan = r;
+  const row = (c, v, sub) => `<div class="kv"><span>${(CATS[c] || CATS['אחר']).e} ${esc(c)}${sub ? `<div style="font-size:11.5px;color:var(--dim)">${sub}</div>` : ''}</span><b class="num">${fmt(v)}</b></div>`;
+  const warn = r.scale < 1
+    ? `<div class="pill bad" style="margin:10px 0;white-space:normal;line-height:1.5">כדי לעמוד ביעד צריך לצמצם את ההוצאות המשתנות בכ-${Math.round((1 - r.scale) * 100)}%</div>`
+    : r.left > 0 ? `<div class="pill good" style="margin:10px 0;white-space:normal;line-height:1.5">נשארים <span class="num">${fmt(r.left)}</span> לא מוקצים - אפשר להגדיל את החיסכון</div>` : '';
+  box.innerHTML = `
+    <div class="stats" style="margin:6px 0 4px">
+      <div class="stat"><div class="k">הכנסה</div><div class="v num pos">${fmt(income)}</div></div>
+      <div class="stat"><div class="k">חיסכון</div><div class="v num" style="color:var(--accent2)">${fmt(r.saving)}</div></div>
+      <div class="stat"><div class="k">להוצאות</div><div class="v num">${fmt(r.fixedSum + r.flexSum)}</div></div>
+    </div>
+    ${warn}
+    ${r.fixed.length ? `<div style="font-weight:700;margin-top:12px">💳 הוצאות קבועות <span class="muted">· ${fmt(r.fixedSum)}</span></div>${r.fixed.map(([c, v]) => row(c, v)).join('')}` : ''}
+    ${r.flex.length ? `<div style="font-weight:700;margin-top:14px">🛒 הוצאות משתנות <span class="muted">· ${fmt(r.flexSum)}</span></div>${r.flex.map(([c, v, a]) => row(c, v, 'ממוצע עד היום: ' + fmt(a))).join('')}` : '<div class="empty">אין מספיק היסטוריה עדיין</div>'}
+    <button class="btn" style="margin-top:16px" data-act="applyplan">החלת התקציב</button>
+    <div class="muted" style="text-align:center;margin-top:8px">אפשר לשנות כל קטגוריה אחר כך בלחיצה עליה</div>`;
 }
 
 // ---------- גיליונות תחתונים ----------
@@ -729,7 +800,7 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.tab) { state.tab = d.tab; window.scrollTo(0, 0); render(); return; }
@@ -756,6 +827,12 @@ document.addEventListener('click', e => {
   }
   if (d.deldebt) { state.debts = state.debts.filter(y => y.id !== d.deldebt); LS.set('debts', state.debts); closeSheet(); render(); return; }
 
+  if (d.wmode) {
+    $('sheet').dataset.wmode = d.wmode;
+    $('sheet').querySelectorAll('[data-wmode]').forEach(b => b.classList.toggle('on', b === el));
+    $('wCustomBox').style.display = d.wmode === 'custom' ? 'block' : 'none';
+    wizardCalc(); return;
+  }
   if (d.newcat) { const b = $('newCatBox'); b.style.display = b.style.display === 'none' ? 'block' : 'none'; if (b.style.display === 'block') $('ncName').focus(); return; }
   if (d.addcat) {
     const name = $('ncName').value.trim(); if (!name) { toast('צריך שם לקטגוריה'); return; }
@@ -802,11 +879,20 @@ document.addEventListener('click', e => {
   const a = d.act;
   if (a === 'refresh') refresh();
   if (a === 'settings') sheetSettings();
+  if (a === 'wizard') sheetWizard();
+  if (a === 'applyplan') {
+    const r = state._plan; if (!r) return;
+    state.budgets = Object.fromEntries([...r.fixed, ...r.flex].map(([c, v]) => [c, v]).filter(([, v]) => v > 0));
+    state.plan = {income: r.income, savingMode: $('sheet').dataset.wmode, saving: r.saving};
+    LS.set('budgets', state.budgets); LS.set('plan', state.plan);
+    closeSheet(); render(); toast('התקציב הוגדר ✓');
+  }
   if (a === 'mprev') { state.month = prevMonth(state.month); render(); }
   if (a === 'mnext') { state.month = nextMonth(state.month); render(); }
   if (a === 'reconnect') { closeSheet(); viewSetup(); }
   if (a === 'resetcats') { state.overrides = {}; LS.set('overrides', {}); state.merchant = {}; LS.set('merchant', {}); processData(); closeSheet(); render(); toast('הקטגוריות אופסו'); }
 });
+document.addEventListener('input', e => { if (e.target.id === 'wInc' || e.target.id === 'wCustom') wizardCalc(); });
 document.addEventListener('change', e => {
   if (e.target.id === 'hideCC') { state.hideCardCharges = e.target.checked; LS.set('hideCardCharges', state.hideCardCharges); processData(); render(); }
 });
