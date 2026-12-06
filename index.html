@@ -154,6 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
+const APP_VERSION = '2026.12.06-c';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1459,6 +1460,7 @@ function sheetSettings(){
     <div class="kv"><span>החודש התקציבי מתחיל ב-<div class="muted">ביום הזה התקציב מתאפס (למשל כשהחיובים יורדים)</div></span>
       <input id="cycleIn" type="number" inputmode="numeric" min="1" max="28" value="${CS()}" style="width:64px;background:var(--card2);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:8px;text-align:center;font-size:15px"></div>
     <button class="btn" style="margin-top:10px" data-act="setbal">🏦 הזנת יתרת עו"ש${state.balance ? ` (עכשיו: ${(state.balance.amount < 0 ? '-' : '') + fmt(state.balance.amount)})` : ''}</button>
+    <button class="btn ghost" style="margin-top:10px" data-act="forceupdate">🔄 בדיקת עדכונים <span style="color:var(--dim);font-size:12px">(גרסה ${APP_VERSION})</span></button>
     <button class="btn ghost" style="margin-top:10px" data-act="reconnect">שינוי כתובת / מפתח</button>
     <button class="btn ghost" style="margin-top:10px" data-act="resetcats">איפוס קטגוריות ששיניתי</button>`);
 }
@@ -1658,6 +1660,14 @@ document.addEventListener('click', e => {
   if (a === 'wizard') sheetWizard();
   if (a === 'setbal') sheetBalance();
   if (a === 'setlimits') sheetLimits();
+  if (a === 'forceupdate') {
+    toast('בודק עדכונים...');
+    (async () => {
+      try { if ('caches' in window) for (const k of await caches.keys()) await caches.delete(k);
+        const r = await navigator.serviceWorker?.getRegistration(); if (r) await r.update(); } catch (e) {}
+      sessionStorage.setItem('kUpdated', '1'); location.reload();
+    })();
+  }
   if (a === 'coach') { const list = insights(); openSheet(`<h2>🧭 המאמן הפיננסי</h2><div class="muted">כל מה שזיהיתי - מהדחוף לטיפים</div>${list.map(i => insightRow(i, true)).join('')}`); }
   if (a === 'savelimits') {
     const cards = {}; $('sheet').querySelectorAll('[data-limcard]').forEach(i => { if (+i.value) cards[i.dataset.limcard] = +i.value; });
