@@ -412,7 +412,7 @@ function viewHome(){
   </div>` : ''}
   ${mk === monthKey(todayStr()) ? balanceCard() : ''}
   <div class="card hero">
-    <div class="k">הוצאות ב${HEB_MONTHS[+mk.slice(5) - 1]}</div>
+    <div class="k">הוצאות שעשית ב${HEB_MONTHS[+mk.slice(5) - 1]}${mk === monthKey(todayStr()) ? ' עד היום' : ''}</div>
     <div class="big num">${fmt(exp)}</div>
     ${cmp}
     <div class="stats">
