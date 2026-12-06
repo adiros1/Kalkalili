@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-o';
+const APP_VERSION = '2026.12.06-p';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1233,7 +1233,8 @@ function topSpendCard(){
   const ideas = savingIdeas(ts), tot = ideas.reduce((a, i) => a + i.s, 0);
   return `<div class="card">
     <h3>🔥 על מה הולך הכי הרבה · 30 יום</h3>
-    ${top.map((m, i) => `<div class="kv" data-merchant="${esc(m.key)}" style="cursor:pointer"><span>${i + 1}. ${CATS[m.cat]?.e || ''} ${esc(m.name)}<div style="font-size:11.5px;color:var(--dim)">${m.isCat ? (m.places.size > 1 ? `${m.places.size} מקומות` : esc([...m.places][0])) : esc(m.cat)} · ${m.n} ${m.n === 1 ? 'פעם' : 'פעמים'} · ${Math.round(m.sum / ts.total * 100)}% מההוצאות המשתנות</div></span><b class="num">${fmt(m.sum)}</b></div>`).join('')}
+    ${top.map((m, i) => `<div class="kv" data-merchant="${esc(m.key)}" style="cursor:pointer;gap:14px"><span style="flex:1">${i + 1}. ${CATS[m.cat]?.e || ''} ${esc(m.name)}<div style="font-size:11.5px;color:var(--dim)">${m.isCat ? (m.places.size > 1 ? `${m.places.size} מקומות` : esc([...m.places][0])) : esc(m.cat)} · ${m.n} ${m.n === 1 ? 'פעם' : 'פעמים'} · ${Math.round(m.sum / ts.total * 100)}% מההוצאות המשתנות</div>
+      <div class="bar" style="height:6px;margin-top:6px"><div style="width:${Math.max(Math.round(m.sum / ts.total * 100), 2)}%;background:${CATS[m.cat]?.c || 'var(--accent)'}"></div></div></span><b class="num">${fmt(m.sum)}</b></div>`).join('')}
     ${ideas.length ? `<div style="font-weight:700;margin:16px 0 6px">💡 איפה אפשר לחסוך <span style="color:var(--green)">· עד ~<span class="num">${fmt(tot)}</span> בחודש</span></div>
     ${ideas.map(i => `<div style="padding:8px 0;border-top:1px solid var(--line);font-size:13.5px;line-height:1.55">
       <div>${i.e} ${i.t}</div>
