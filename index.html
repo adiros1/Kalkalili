@@ -1020,7 +1020,7 @@ function viewBudget(){
       ${(() => { const mp = monthPlan(state.month); return `
       <div style="margin-top:6px;font-size:13px;color:var(--muted)">🔒 קבועות (כולל שכירות): <b class="num" style="color:var(--text)">${fmt(mp.fixedSum)}</b></div>
       ${mp.saving ? `<div style="margin-top:6px;font-size:13px;color:var(--muted)">🐷 חיסכון מתוכנן: <b class="num" style="color:var(--green)">${fmt(mp.saving)}</b></div>` : ''}
-      ${mp.surplus >= 50 ? `<div style="margin-top:6px;font-size:13px;color:var(--muted)">✨ עודף לא מוקצה: <b class="num" style="color:var(--green)">${fmt(mp.surplus)}</b> <span style="color:var(--dim)">- אפשר להעביר לחיסכון</span></div>` : ''}
+      ${mp.surplus >= 50 ? `<div style="margin-top:6px;font-size:13px;color:var(--muted)">✨ עודף לא מוקצה: <b class="num" style="color:var(--green)">${fmt(mp.surplus)}</b> <span style="color:var(--dim)">${(() => { const n = cashflow().now; return n !== null && n < 0 ? `- עדיף לסגור איתו את המינוס בעו"ש (${sfmt(n)})` : '- אפשר להעביר לחיסכון'; })()}</span></div>` : ''}
       ${mp.short ? `<div class="pill bad" style="margin-top:8px;white-space:normal">חסרים ${fmt(mp.short)} כדי לכסות את הקבועות והחיסכון</div>` : ''}`; })()}` : ''}
     <button class="btn" style="margin-top:16px" data-act="wizard">✨ ${totalB ? 'בנה תקציב מחדש' : 'בנה לי תקציב'}</button>
   </div>
