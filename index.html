@@ -749,12 +749,15 @@ function milestonesCard(){
   let prev = today, bal = cf.now ?? 0;
   const rows = ms.map((m, i) => {
     // כל מה שקורה מהתחנה הקודמת ועד התחנה הזו (כולל)
-    const list = cf.events.filter(e => e.date >= (i === 0 ? today : addDays(prev, 1)) && e.date <= m.date);
+    const from = i === 0 ? today : addDays(prev, 1);
+    const list = cf.events.filter(e => e.date >= from && e.date <= m.date);
     list.forEach(e => bal += e.amount);
+    // תשלומים/הכנסות במזומן - מוצגים בנפרד, לא משפיעים על יתרת הבנק
+    const cash = manualOccurrences().filter(o => o.method === 'cash' && o.date >= from && o.date <= m.date);
     const next = ms[i + 1]?.date || addDays(m.date, 10);
     const soonInc = cf.events.filter(e => e.amount > 0 && e.date > m.date && e.date <= next);
     prev = m.date;
-    return {m, out: list.filter(e => e.amount < 0), inn: list.filter(e => e.amount > 0), bal, soonInc};
+    return {m, out: list.filter(e => e.amount < 0), inn: list.filter(e => e.amount > 0), bal, soonInc, cash};
   });
   const line = e => `<div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);padding:2px 0"><span>${esc(e.label)} · ${dm(e.date)}</span><span class="num" style="color:${e.amount > 0 ? 'var(--green)' : 'var(--text)'}">${e.amount > 0 ? '+' : '-'}${fmt(e.amount)}</span></div>`;
   return `<div class="card">
@@ -769,7 +772,11 @@ function milestonesCard(){
         <div style="display:flex;gap:14px;margin:6px 0 4px;font-size:13px">
           <span>יורד: <b class="num">${fmt(outSum)}</b></span>${inSum ? `<span>נכנס: <b class="num pos">${fmt(inSum)}</b></span>` : ''}
         </div>
-        ${[...r.out, ...r.inn].map(line).join('') || '<div style="font-size:12.5px;color:var(--dim)">אין חיובים צפויים</div>'}
+        ${[...r.out, ...r.inn].map(line).join('') || '<div style="font-size:12.5px;color:var(--dim)">אין חיובים צפויים מהבנק</div>'}
+        ${r.cash.length ? `<div style="margin-top:8px;padding:8px 10px;background:rgba(163,230,53,.07);border-radius:10px">
+          <div style="font-size:12.5px;font-weight:600;margin-bottom:2px">💵 במזומן (לא מהבנק)</div>
+          ${r.cash.map(o => `<div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);padding:2px 0"><span>${esc(o.desc)} · ${dm(o.date)}</span><span class="num" style="color:${o.type === 'income' ? 'var(--green)' : 'var(--text)'}">${o.type === 'income' ? '+' : '-'}${fmt(o.amount)}</span></div>`).join('')}
+        </div>` : ''}
         ${r.soonInc.length ? `<div style="font-size:12.5px;color:var(--green);margin-top:4px">(${r.soonInc.map(e => `${esc(e.label)} ${fmt(e.amount)} תיכנס ב-${dm(e.date)}`).join(' · ')})</div>` : ''}
       </div>`;
     }).join('')}
