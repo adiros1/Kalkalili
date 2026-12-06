@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-a';
+const APP_VERSION = '2026.12.07-b';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -971,11 +971,13 @@ function monthPlan(mk){
   const buf = planBuffer(inc), pay = planPayoff(), extraTo = state.monthInc[mk]?.extraTo;
   const sav = planSaving(inc) + (state.plan.payoff && !pay ? state.plan.payoff : 0);
   const avail = inc - fixedSum - buf - sav - pay;
-  const flexCats = Object.keys(state.budgets).filter(c => c !== 'בלתי צפוי' && !FIXED_CATS.includes(c));
+  // משיכות מזומן מהבנק - לא מתוכננות מהמחזור הבא והלאה (אין תקציב "מזומן")
+  const skip = c => FIXED_CATS.includes(c) || (c === 'מזומן' && mk > monthKey(todayStr()));
+  const flexCats = Object.keys(state.budgets).filter(c => c !== 'בלתי צפוי' && !skip(c));
   const flexBase = flexCats.reduce((s, c) => s + state.budgets[c], 0);
   let f = flexBase > 0 ? Math.max(avail, 0) / flexBase : 0;
   if (f > 1 && extraTo !== 'budget') f = 1; // עודף לא מנפח את התקציב, אלא אם ביקשת
-  const budgets = Object.fromEntries(Object.entries(state.budgets).filter(([c]) => !FIXED_CATS.includes(c))
+  const budgets = Object.fromEntries(Object.entries(state.budgets).filter(([c]) => !skip(c))
     .map(([c, v]) => [c, c === 'בלתי צפוי' ? buf : Math.floor(v * f / 50) * 50]));
   const used = Object.values(budgets).reduce((a, b) => a + b, 0);
   const surplus = Math.max(inc - fixedSum - sav - pay - used, 0);
@@ -1564,7 +1566,7 @@ function budgetPlan(income, mode, custom, bufPct, payMode, payCustom){
   const ms = historyMonths(), n = ms.length || 1;
   const avg = {};
   ms.forEach(m => byCat(inMonth(m)).forEach(([c, v]) => avg[c] = (avg[c] || 0) + v / n));
-  delete avg['העברות']; delete avg['בלתי צפוי'];
+  delete avg['העברות']; delete avg['בלתי צפוי']; delete avg['מזומן'];
   const saving = mode === 'none' ? 0 : mode === 'custom' ? (+custom || 0) : Math.round(income * (+mode) / 100 / 50) * 50;
   const up = (v, step) => Math.ceil(v / step) * step, down = (v, step) => Math.floor(v / step) * step;
   const fixed = Object.entries(expectedFixed()).map(([c, v]) => [c, Math.round(v)]).sort((a, b) => b[1] - a[1]);
