@@ -315,6 +315,8 @@ function bankMatched(o){
   const sign = o.type === 'income' ? 1 : -1, tol = Math.max(50, o.amount * 0.03);
   return TX.some(t => t.isBank && Math.sign(t.amount) === sign && Math.abs(Math.abs(t.amount) - o.amount) <= tol && t.date >= addDays(o.date, -7) && t.date <= addDays(o.date, 25));
 }
+const recurringIncome = () => state.manual.filter(m => m.type === 'income' && m.recurring).reduce((s, m) => s + m.amount, 0);
+const oneTimeIncome = mk => manualOccurrences().filter(o => o.type === 'income' && !o.recurring && monthKey(o.date) === mk).reduce((s, o) => s + o.amount, 0);
 const manualIncome = mk => manualOccurrences().filter(o => o.type === 'income' && monthKey(o.date) === mk).reduce((s, o) => s + o.amount, 0);
 const monthsAvailable = () => [...new Set(TX.map(t => monthKey(t.date)))].sort();
 // ברירת מחדל: בלי חיובים עתידיים (תשלומים שעוד לא ירדו)
@@ -1245,12 +1247,13 @@ function avgIncome(){
 }
 function sheetWizard(){
   const p = state.plan || {};
-  const income = state.regInc?.amount || p.income || avgIncome(), mode = p.savingMode || '10', custom = p.saving || '', buf = String(p.bufPct ?? '5');
+  const income = state.regInc ? state.regInc.amount + recurringIncome() : (p.income || avgIncome()), mode = p.savingMode || '10', custom = p.saving || '', buf = String(p.bufPct ?? '5');
   openSheet(`
     <h2>✨ בונה התקציב</h2>
     <div class="muted">לפי ההוצאות שלך ${historyMonths().length > 1 ? `ב-${historyMonths().length} החודשים האחרונים` : 'בחודש המלא האחרון'}</div>
     <div class="field"><label>הכנסה קבועה חודשית (₪)</label><input id="wInc" type="number" inputmode="numeric" value="${income || ''}" placeholder="כמה נכנס בחודש?"></div>
-    ${manualIncome(monthKey(todayStr())) ? `<div class="muted" style="margin:-4px 0 12px;line-height:1.5">💡 הכנסות נוספות שהזנת ל${HEB_MONTHS[new Date().getMonth()]} (<span class="num">${fmt(manualIncome(monthKey(todayStr())))}</span>) לא צריך לכלול כאן - הן מתווספות אוטומטית רק לחודש שלהן</div>` : ''}
+    ${state.regInc && recurringIncome() ? `<div class="muted" style="margin:-4px 0 6px;line-height:1.5">כולל: ${esc(state.regInc.desc)} <span class="num">${fmt(state.regInc.amount)}</span> + הכנסות קבועות במזומן <span class="num">${fmt(recurringIncome())}</span></div>` : ''}
+    ${oneTimeIncome(monthKey(todayStr())) ? `<div class="muted" style="margin:0 0 12px;line-height:1.5">💡 הכנסות חד-פעמיות של ${HEB_MONTHS[new Date().getMonth()]} (<span class="num">${fmt(oneTimeIncome(monthKey(todayStr())))}</span>) לא צריך לכלול כאן - הן מתווספות רק לחודש שלהן</div>` : ''}
     <div style="font-size:13px;color:var(--muted);margin-bottom:8px">כמה לחסוך כל חודש?</div>
     <div class="chips" id="wModes" style="flex-wrap:wrap">
       ${[['none', 'בלי חיסכון'], ['10', '10%'], ['15', '15%'], ['20', '20%'], ['custom', 'סכום אחר']].map(([k, l]) => `<button class="chip ${mode === k ? 'on' : ''}" data-wmode="${k}">${l}</button>`).join('')}
