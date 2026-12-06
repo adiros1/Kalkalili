@@ -229,6 +229,7 @@ const state = {
   merchant: LS.get('merchant', {}),    // שם עסק -> category (כולל תנועות עתידיות)
   budgets: LS.get('budgets', {}),      // category -> amount
   goals: LS.get('goals', []),          // [{id,name,emoji,target,saved}]
+  limits: LS.get('limits', {bank: 0, cards: {}}), // מסגרות אשראי
   regInc: LS.get('regInc', null),      // הכנסה קבועה מוגדרת: {desc, amount, day}
   manual: LS.get('manual', []),        // הכנסות/הוצאות ידניות (מזומן, ביטוח לאומי...)
   cardNames: LS.get('cardNames', {}),  // מספר כרטיס -> שם (כאל, ישראכרט...)
@@ -440,7 +441,7 @@ function viewHome(){
     <div style="color:var(--muted);font-size:13.5px;margin:4px 0 12px">צפויה החודש הכנסה רגילה של <span class="num">${fmt(state.regInc?.amount ?? state.plan.income)}</span>, או שמשהו שונה?</div>
     <div class="row2" style="margin:0"><button class="btn" data-act="incnormal">כרגיל ✓</button><button class="btn ghost" data-act="monthinc">שונה החודש</button></div>
   </div>` : ''}
-  ${mk === monthKey(todayStr()) ? balanceCard() : ''}
+  ${mk === monthKey(todayStr()) ? balanceCard() + milestonesCard() + limitsCard() : ''}
   <div class="card hero">
     <div class="k">הוצאות שעשית ב${HEB_MONTHS[+mk.slice(5) - 1]}${mk === monthKey(todayStr()) ? ' עד היום' : ''}</div>
     <div class="big num">${fmt(exp)}</div>
@@ -580,6 +581,92 @@ function cashflow(){
   return {now, events, end: bal, min, inSum, outSum, horizon};
 }
 const sfmt = n => (n < 0 ? '-' : '') + fmt(n);
+// ---------- תחנות החודש (10 ו-15) ----------
+function milestoneDate(day){
+  const t = todayStr(), [y, m] = t.split('-').map(Number);
+  const mk = (yy, mm) => `${yy}-${pad(mm)}-${pad(Math.min(day, new Date(yy, mm, 0).getDate()))}`;
+  const d = mk(y, m); return d >= t ? d : (m === 12 ? mk(y + 1, 1) : mk(y, m + 1));
+}
+function milestonesCard(){
+  const cf = cashflow(), today = todayStr();
+  const ms = [10, 15].map(day => ({day, date: milestoneDate(day)})).sort((a, b) => a.date.localeCompare(b.date));
+  let prev = today, bal = cf.now ?? 0;
+  const rows = ms.map((m, i) => {
+    // כל מה שקורה מהתחנה הקודמת ועד התחנה הזו (כולל)
+    const list = cf.events.filter(e => e.date >= (i === 0 ? today : addDays(prev, 1)) && e.date <= m.date);
+    list.forEach(e => bal += e.amount);
+    const next = ms[i + 1]?.date || addDays(m.date, 10);
+    const soonInc = cf.events.filter(e => e.amount > 0 && e.date > m.date && e.date <= next);
+    prev = m.date;
+    return {m, out: list.filter(e => e.amount < 0), inn: list.filter(e => e.amount > 0), bal, soonInc};
+  });
+  const line = e => `<div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);padding:2px 0"><span>${esc(e.label)} · ${dm(e.date)}</span><span class="num" style="color:${e.amount > 0 ? 'var(--green)' : 'var(--text)'}">${e.amount > 0 ? '+' : '-'}${fmt(e.amount)}</span></div>`;
+  return `<div class="card">
+    <h3>📅 תחנות החודש <a data-act="cfdetail">הכל</a></h3>
+    ${rows.map(r => {
+      const outSum = r.out.reduce((s, e) => s - e.amount, 0), inSum = r.inn.reduce((s, e) => s + e.amount, 0);
+      return `<div style="padding:10px 0;border-top:1px solid var(--line)">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div><b style="font-size:16px">עד ה-${r.m.day} לחודש</b> <span style="font-size:12px;color:var(--dim)">${dayLabel(r.m.date)}</span></div>
+          ${cf.now !== null ? `<div style="text-align:left"><div style="font-size:11px;color:var(--muted)">יתרה אחרי</div><b class="num" style="color:${r.bal < 0 ? 'var(--red)' : 'var(--green)'}">${sfmt(r.bal)}</b></div>` : ''}
+        </div>
+        <div style="display:flex;gap:14px;margin:6px 0 4px;font-size:13px">
+          <span>יורד: <b class="num">${fmt(outSum)}</b></span>${inSum ? `<span>נכנס: <b class="num pos">${fmt(inSum)}</b></span>` : ''}
+        </div>
+        ${[...r.out, ...r.inn].map(line).join('') || '<div style="font-size:12.5px;color:var(--dim)">אין חיובים צפויים</div>'}
+        ${r.soonInc.length ? `<div style="font-size:12.5px;color:var(--green);margin-top:4px">(${r.soonInc.map(e => `${esc(e.label)} ${fmt(e.amount)} תיכנס ב-${dm(e.date)}`).join(' · ')})</div>` : ''}
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+
+// ---------- ניצול מסגרות ----------
+function cardUnbilled(acc){
+  const today = todayStr();
+  return (state.cache?.transactions || []).filter(t => t.account === acc && t.amount < 0 && (t.chargeDate || t.date) > today).reduce((s, t) => s - t.amount, 0);
+}
+function cardsList(){ return [...new Set((state.cache?.transactions || []).map(t => t.account).filter(a => a && !a.includes('-')))]; }
+function utilBar(used, limit){
+  const p = limit ? used / limit : 0, col = p > 0.9 ? 'var(--red)' : p > 0.7 ? 'var(--amber)' : 'var(--green)';
+  return `<div class="bar" style="height:8px;margin-top:6px"><div style="width:${Math.min(p * 100, 100)}%;background:${col}"></div></div>`;
+}
+function limitsCard(){
+  const L = state.limits, cf = cashflow(), cards = cardsList();
+  const hasAny = L.bank || Object.values(L.cards || {}).some(Boolean);
+  if (!hasAny) return `<div class="card"><h3>📊 ניצול מסגרות</h3>
+    <div style="font-size:13.5px;color:var(--muted);line-height:1.6">הזן את מסגרת האשראי בבנק ואת המסגרות של הכרטיסים, ותראה כמה מהן בשימוש - עכשיו ובשיא החודש.</div>
+    <button class="btn" style="margin-top:12px" data-act="setlimits">הגדרת מסגרות</button></div>`;
+  const bankUsed = cf.now !== null ? Math.max(0, -cf.now) : null, bankPeak = cf.now !== null ? Math.max(0, -cf.min.bal) : null;
+  return `<div class="card">
+    <h3>📊 ניצול מסגרות <a data-act="setlimits">עריכה</a></h3>
+    ${L.bank ? `<div style="padding:6px 0 12px">
+      <div style="display:flex;justify-content:space-between"><b>🏦 מסגרת בבנק</b><span class="num">${bankUsed === null ? '—' : fmt(bankUsed)} / ${fmt(L.bank)}</span></div>
+      ${bankUsed === null ? '<div style="font-size:12.5px;color:var(--muted);margin-top:4px">הזן יתרת עו"ש כדי לחשב</div>' : utilBar(bankUsed, L.bank) + `
+      <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:4px">
+        <span>${Math.round(bankUsed / L.bank * 100)}% בשימוש · פנוי <span class="num">${fmt(Math.max(L.bank - bankUsed, 0))}</span></span>
+        ${bankPeak > bankUsed ? `<span style="color:${bankPeak > L.bank ? 'var(--red)' : 'inherit'}">בשיא: ${Math.round(bankPeak / L.bank * 100)}% ב-${dm(cf.min.date)}</span>` : ''}
+      </div>${bankPeak > L.bank ? `<div class="pill bad" style="margin-top:8px;white-space:normal">⚠️ צפויה חריגה מהמסגרת ב-${fmt(bankPeak - L.bank)}</div>` : ''}`}
+    </div>` : ''}
+    ${cards.filter(a => L.cards?.[a]).map(a => {
+      const used = cardUnbilled(a), lim = L.cards[a];
+      return `<div style="padding:10px 0;border-top:1px solid var(--line)">
+        <div style="display:flex;justify-content:space-between"><b>💳 ${esc(accLabel(a))}</b><span class="num">${fmt(used)} / ${fmt(lim)}</span></div>
+        ${utilBar(used, lim)}
+        <div style="font-size:12px;color:var(--muted);margin-top:4px">${Math.round(used / lim * 100)}% בשימוש · פנוי <span class="num">${fmt(Math.max(lim - used, 0))}</span></div>
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+function sheetLimits(){
+  const L = state.limits, cards = cardsList();
+  openSheet(`<h2>📊 מסגרות אשראי</h2>
+    <div class="muted" style="line-height:1.5">את הסכומים רואים באפליקציית הבנק ובאפליקציות של חברות האשראי. השאר ריק אם אין מסגרת.</div>
+    <div class="field"><label>🏦 מסגרת אשראי בבנק (₪)</label><input id="limBank" type="number" inputmode="numeric" value="${L.bank || ''}" placeholder="למשל 10000"></div>
+    ${cards.map(a => `<div class="field"><label>💳 ${esc(accLabel(a))} (₪)</label><input data-limcard="${esc(a)}" type="number" inputmode="numeric" value="${L.cards?.[a] || ''}"></div>`).join('')}
+    <div class="muted" style="margin-bottom:12px">ניצול הכרטיס = כל העסקאות שעוד לא חויבו, כולל תשלומים עתידיים</div>
+    <button class="btn" data-act="savelimits">שמירה</button>`);
+}
+
 function balanceCard(){
   const cf = cashflow();
   if (cf.now === null) return `<div class="card">
@@ -1316,6 +1403,11 @@ document.addEventListener('click', e => {
   if (a === 'settings') sheetSettings();
   if (a === 'wizard') sheetWizard();
   if (a === 'setbal') sheetBalance();
+  if (a === 'setlimits') sheetLimits();
+  if (a === 'savelimits') {
+    const cards = {}; $('sheet').querySelectorAll('[data-limcard]').forEach(i => { if (+i.value) cards[i.dataset.limcard] = +i.value; });
+    state.limits = {bank: +$('limBank').value || 0, cards}; LS.set('limits', state.limits); closeSheet(); render(); toast('המסגרות נשמרו');
+  }
   if (a === 'setreginc') {
     const ri = state.regInc || {desc: '', amount: '', day: 10};
     openSheet(`<h2>💼 הכנסה קבועה</h2><div class="muted">ההכנסה שנכנסת לבנק כל חודש (משכורת, קצבה, ביטוח לאומי)</div>
