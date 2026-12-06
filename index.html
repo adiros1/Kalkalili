@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-e';
+const APP_VERSION = '2026.12.06-h';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -596,7 +596,7 @@ const sfmt = n => (n < 0 ? '-' : '') + fmt(n);
 function depositCard(){
   const today = todayStr(), cur = monthKey(today);
   const occ = manualOccurrences().filter(o => o.method === 'cash');
-  const mixed = occ.some(o => o.type === 'income' && monthKey(o.date) === cur);
+  const mixed = occ.some(o => o.type === 'income' && (monthKey(o.date) === cur || (o.date > today && o.date <= addDays(today, 40))));
   if (!mixed) return '';
   const cf = cashflow();
   if (cf.now === null) return `<div class="card"><h3>🧮 עו"ש ומזומן אחרי ה-15</h3><div style="font-size:13.5px;color:var(--muted)">כדי לחשב אם צריך להפקיד מזומן - הזן קודם את יתרת העו"ש.</div><button class="btn" style="margin-top:12px" data-act="setbal">הזנת יתרה</button></div>`;
@@ -1092,9 +1092,9 @@ function viewGoals(){
 function monthsLeft(d){ return d.left ? +d.left : (d.remaining && d.monthly ? Math.ceil(d.remaining / d.monthly) : 0); }
 function endLabel(n){ if (!n) return ''; const d = new Date(); d.setMonth(d.getMonth() + n); return `${HEB_MONTHS[d.getMonth()]} ${d.getFullYear()}`; }
 function viewExpenses(){
-  const tabs = [['cards', '💳 כרטיסי אשראי'], ['loans', '🏦 הלוואות'], ['cash', '💵 מזומן וידני']];
+  const tabs = [['cards', '💳 כרטיסי אשראי'], ['loans', '🏦 הלוואות'], ['cash', '💵 מזומן וידני'], ['forecast', '🔮 המחזור הבא']];
   return `<div class="chips" style="margin-bottom:2px">${tabs.map(([k, l]) => `<button class="chip ${state.expTab === k ? 'on' : ''}" data-exptab="${k}">${l}</button>`).join('')}</div>
-    ${state.expTab === 'loans' ? viewDebts() : state.expTab === 'cash' ? viewManualExp() : viewCards()}`;
+    ${state.expTab === 'loans' ? viewDebts() : state.expTab === 'cash' ? viewManualExp() : state.expTab === 'forecast' ? expenseForecastView() : viewCards()}`;
 }
 function viewCards(){
   const raw = state.cache?.transactions || [], today = todayStr(), horizon = addDays(today, 31);
@@ -1139,22 +1139,112 @@ function cashBox(){
   const inn = cash.filter(t => t.amount > 0).reduce((s, t) => s + t.amount, 0), out = cash.filter(t => t.amount < 0).reduce((s, t) => s - t.amount, 0);
   return {inn, out, bal: inn - out};
 }
+// תחזית למחזור מלא: מה ייכנס, מה אמור לצאת (קבועות + תקציב משתנות), ומה נשאר
+function forecastData(mk){
+  const a = cycleStartDate(mk), b = addDays(cycleStartDate(nextMonth(mk)), -1);
+  const inItems = [];
+  if (state.regInc) {
+    [calKey(a), calKey(b)].filter((v, i, x) => x.indexOf(v) === i).forEach(cm => {
+      const [y, m] = cm.split('-').map(Number), d = `${cm}-${pad(Math.min(state.regInc.day, new Date(y, m, 0).getDate()))}`;
+      if (d >= a && d <= b) inItems.push({desc: state.regInc.desc, amount: state.monthInc[mk]?.income ?? state.regInc.amount, date: d, cash: false});
+    });
+  }
+  manualOccurrences().filter(o => o.type === 'income' && o.date >= a && o.date <= b).forEach(o => inItems.push({desc: o.desc, amount: o.amount, date: o.date, cash: o.method === 'cash'}));
+  inItems.sort((x, y) => x.date.localeCompare(y.date));
+  const inSum = inItems.reduce((s, i) => s + i.amount, 0);
+  const fixed = expectedFixed(), fixedSum = Object.values(fixed).reduce((s, v) => s + v, 0);
+  const B = monthBudgets(mk), varSum = Object.values(B).reduce((s, v) => s + v, 0);
+  const sav = monthSaving(mk), outSum = fixedSum + varSum;
+  return {mk, inItems, inSum, fixed, fixedSum, B, varSum, sav, outSum, left: inSum - outSum - sav};
+}
+const fline = (l, v, col) => `<div style="display:flex;justify-content:space-between;padding:3px 0;color:var(--muted);font-size:13px"><span>${l}</span><b class="num" style="color:${col || 'var(--text)'}">${v}</b></div>`;
+// ---------- לשונית סיכום: כל הסיכומים במקום אחד ----------
+function viewSummary(){
+  const today = todayStr(), cur = monthKey(today), cf = cashflow(), cb = cashBox(), h = healthScore(insights());
+  const curList = inMonth(cur), inNow = sumInc(curList), outNow = sumExp(curList);
+  const B = monthBudgets(cur), spent = Object.fromEntries(byCat(curList));
+  const budLeft = Object.entries(B).reduce((s, [c, v]) => s + Math.max(v - (spent[c] || 0), 0), 0);
+  const nf = forecastData(nextMonth(cur));
+  const box = (k, v, col) => `<div class="stat"><div class="k">${k}</div><div class="v num" style="color:${col || 'var(--text)'}">${v}</div></div>`;
+  return `
+  <div class="card hero">
+    <div class="k">📊 תמונת מצב · ${dayLabel(today)}</div>
+    <div class="stats">
+      ${box('🏦 עו"ש עכשיו', cf.now === null ? '—' : sfmt(cf.now), cf.now < 0 ? 'var(--red)' : 'var(--green)')}
+      ${box('💵 מזומן', sfmt(cb.bal))}
+      ${box('🧭 ציון', h.sc + '/100', h.col)}
+    </div>
+    ${cf.now === null ? '<div style="font-size:12.5px;color:var(--muted);margin-top:8px"><a data-act="setbal" style="color:var(--accent2);cursor:pointer">הזן יתרת עו"ש</a> כדי לראות את כל התחזיות</div>' : ''}
+  </div>
+  <div class="card">
+    <h3>📆 המחזור הנוכחי · <span dir="ltr">${cycleRange(cur)}</span> <a data-tab="budget">תקציב</a></h3>
+    <div class="stats" style="margin-top:0">
+      ${box('נכנס עד עכשיו', fmt(inNow), 'var(--green)')}
+      ${box('יצא עד עכשיו', fmt(outNow), 'var(--red)')}
+      ${box('נשאר בתקציב', fmt(budLeft))}
+    </div>
+  </div>
+  <div class="card">
+    <h3>🏦 תחזית העו"ש <a data-act="cfdetail">פירוט</a></h3>
+    ${cf.now === null ? '<div class="muted">צריך יתרת עו"ש</div>' : `<div class="stats" style="margin-top:0">
+      ${box('בעוד 30 יום', sfmt(cf.end), cf.end < 0 ? 'var(--red)' : 'var(--green)')}
+      ${box('הנקודה הנמוכה', sfmt(cf.min.bal), cf.min.bal < 0 ? 'var(--red)' : 'var(--text)')}
+      ${box('מתי', dm(cf.min.date))}
+    </div>`}
+  </div>
+  ${depositCard()}
+  <div class="card">
+    <h3>🔮 המחזור הבא · <span dir="ltr">${cycleRange(nf.mk)}</span></h3>
+    <div class="stats" style="margin-top:0">
+      ${box('ייכנס', fmt(nf.inSum), 'var(--green)')}
+      ${box('אמור לצאת', fmt(nf.outSum), 'var(--red)')}
+      ${box('נשאר', sfmt(nf.left), nf.left < 0 ? 'var(--red)' : 'var(--green)')}
+    </div>
+    <div class="row2"><button class="btn ghost" data-tab="income">💰 פירוט הכנסות</button><button class="btn ghost" data-go="debts" data-sub="forecast">💸 פירוט הוצאות</button></div>
+  </div>
+  ${limitsCard()}`;
+}
+function incomeForecastCard(mk){
+  const f = forecastData(mk);
+  return `<div class="card hero">
+    <div class="k">🔮 הכנסות במחזור הבא · <span dir="ltr">${cycleRange(mk)}</span></div>
+    <div class="big num pos">${fmt(f.inSum)}</div>
+    <div style="margin-top:6px">${f.inItems.map(i => fline(`${i.cash ? '💵' : '🏦'} ${esc(i.desc)} · ${dm(i.date)}`, '+' + fmt(i.amount), 'var(--green)')).join('') || '<div class="muted">אין הכנסות צפויות</div>'}</div>
+    <div style="font-size:12.5px;color:var(--muted);margin-top:8px">אחרי ההוצאות הצפויות נשאר: <b class="num" style="color:${f.left < 0 ? 'var(--red)' : 'var(--green)'}">${sfmt(f.left)}</b> · <a data-go="debts" data-sub="forecast" style="color:var(--accent2);cursor:pointer">פירוט הוצאות</a></div>
+  </div>`;
+}
+function expenseForecastView(){
+  const f = forecastData(nextMonth(monthKey(todayStr())));
+  return `<div class="card hero">
+    <div class="k">🔮 הוצאות צפויות במחזור הבא · <span dir="ltr">${cycleRange(f.mk)}</span></div>
+    <div class="big num">${fmt(f.outSum)}</div>
+    <div class="stats" style="grid-template-columns:1fr 1fr 1fr">
+      <div class="stat"><div class="k">קבועות</div><div class="v num">${fmt(f.fixedSum)}</div></div>
+      <div class="stat"><div class="k">משתנות</div><div class="v num">${fmt(f.varSum)}</div></div>
+      <div class="stat"><div class="k">נשאר</div><div class="v num ${f.left < 0 ? 'neg' : 'pos'}">${sfmt(f.left)}</div></div>
+    </div>
+  </div>
+  <div class="card">
+    <h3>🔒 קבועות</h3>
+    ${Object.entries(f.fixed).sort((x, y) => y[1] - x[1]).map(([c, v]) => fline(`${CATS[c]?.e || ''} ${esc(c)}`, fmt(v))).join('') || '<div class="muted">אין</div>'}
+  </div>
+  <div class="card">
+    <h3>🛒 משתנות - לפי התקציב <a data-tab="budget">תקציב</a></h3>
+    ${Object.entries(f.B).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]).map(([c, v]) => fline(`${CATS[c]?.e || ''} ${esc(c)}`, fmt(v))).join('') || '<div class="muted">עוד לא נבנה תקציב</div>'}
+    ${f.sav ? fline('🐷 חיסכון מתוכנן', fmt(f.sav)) : ''}
+    <div style="font-size:12.5px;color:var(--muted);margin-top:8px">הכנסות צפויות באותו מחזור: <b class="num pos">${fmt(f.inSum)}</b> · <a data-tab="income" style="color:var(--accent2);cursor:pointer">פירוט</a></div>
+  </div>`;
+}
 function viewIncome(){
   const mk = monthKey(todayStr()), r = regularIncomeStatus();
   // המחזור הנוכחי + מה שצפוי להיכנס בשבועות הקרובים (גם אם זה כבר במחזור הבא)
-  const today = todayStr(), soon = addDays(today, 40);
+  const today = todayStr(), nx = nextMonth(mk), soon = addDays(cycleStartDate(nextMonth(nx)), -1);
   const occ = manualOccurrences().filter(o => o.type === 'income' && (monthKey(o.date) === mk || (o.date > today && o.date <= soon)))
     .filter((o, i, a) => a.findIndex(x => x.key === o.key) === i).sort((a, b) => a.date.localeCompare(b.date));
   const cashSoon = occ.filter(o => o.method === 'cash' && o.date > today);
   const bankIn = TX.filter(t => t.isBank && t.amount > 0 && monthKey(t.date) === mk);
-  const total = (r ? r.amount : 0) + occ.reduce((s, o) => s + o.amount, 0);
   const cb = cashBox();
-  return `
-  <div class="card hero">
-    <div class="k">הכנסות - החודש והשבועות הקרובים</div>
-    <div class="big num pos">${fmt(total)}</div>
-    <span class="pill">קבועה <span class="num">${fmt(r ? r.amount : 0)}</span> · נוספות <span class="num">${fmt(total - (r ? r.amount : 0))}</span></span>
-  </div>
+  return `${incomeForecastCard(nx)}
   <div class="card">
     <h3>💼 הכנסה קבועה <a data-act="setreginc">${state.regInc ? 'עריכה' : 'הגדרה'}</a></h3>
     ${r ? `<div class="kv" style="border:0"><span>${esc(r.desc)}<div style="font-size:12px;color:${r.received ? 'var(--green)' : 'var(--muted)'}">${r.received ? 'נכנסה ב-' + dm(r.date) + ' ✓' : (state.regInc ? 'צפויה ב-' : 'צפויה בסביבות ') + dm(r.date)}${state.regInc ? ` · כל חודש ב-${state.regInc.day}` : ''}</div></span><b class="num pos" style="font-size:20px">${fmt(r.amount)}</b></div>
@@ -1529,13 +1619,13 @@ function viewSetup(){
 }
 
 // ---------- רינדור ראשי ----------
-const TABS = [['home', '🏠', 'בית'], ['tx', '📋', 'תנועות'], ['budget', '🎯', 'תקציב'], ['income', '💰', 'הכנסות'], ['debts', '💸', 'הוצאות'], ['goals', '🐷', 'יעדים']];
+const TABS = [['home', '🏠', 'בית'], ['summary', '📊', 'סיכום'], ['tx', '📋', 'תנועות'], ['budget', '🎯', 'תקציב'], ['income', '💰', 'הכנסות'], ['debts', '💸', 'הוצאות'], ['goals', '🐷', 'יעדים']];
 function render(){
   if (!state.cfg) return viewSetup();
   const months = monthsAvailable();
   if (!state.month) state.month = monthKey(todayStr());
-  const view = {home: viewHome, tx: viewTx, budget: viewBudget, debts: viewExpenses, income: viewIncome, goals: viewGoals}[state.tab];
-  const titles = {home: 'כלכלילי', tx: 'תנועות', budget: 'תקציב', debts: 'הוצאות', income: 'הכנסות', goals: 'יעדי חיסכון'};
+  const view = {home: viewHome, tx: viewTx, budget: viewBudget, debts: viewExpenses, income: viewIncome, summary: viewSummary, goals: viewGoals}[state.tab];
+  const titles = {home: 'כלכלילי', tx: 'תנועות', budget: 'תקציב', debts: 'הוצאות', income: 'הכנסות', summary: 'סיכום', goals: 'יעדי חיסכון'};
   const upd = state.cache?.updated ? timeAgo(state.cache.updated) : '';
   const scrollY = window.scrollY;
   $('app').innerHTML = `
@@ -1546,7 +1636,7 @@ function render(){
         <button class="iconbtn" data-act="settings">⚙️</button>
       </div>
     </div>
-    ${!['goals', 'debts', 'income'].includes(state.tab) ? `<div class="month">
+    ${!['goals', 'debts', 'income', 'summary'].includes(state.tab) ? `<div class="month">
       <button data-act="mprev" ${months.length && state.month <= months[0] ? 'disabled' : ''}>›</button>
       <div class="lbl">${monthLabel(state.month)}${CS() > 1 ? `<div style="font-size:11.5px;color:var(--muted);font-weight:500"><span dir="ltr">${cycleRange(state.month)}</span></div>` : ''}</div>
       <button data-act="mnext" ${months.length && state.month >= months[months.length - 1] ? 'disabled' : ''}>‹</button>
