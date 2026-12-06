@@ -1,6 +1,6 @@
 // Service worker - האפליקציה תמיד מנסה להביא את הגרסה החדשה מהרשת,
 // ואם אין אינטרנט - נפתחת מהעותק השמור
-const CACHE = 'kalkalili-v3';
+const CACHE = 'kalkalili-v4';
 const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './icon-maskable.png'];
 
 self.addEventListener('install', e => {
