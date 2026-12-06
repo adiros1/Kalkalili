@@ -169,6 +169,7 @@ const CATS = {
   'מזומן':         {e:'💵', c:'#A3E635'},
   'עמלות':         {e:'🧾', c:'#E879F9'},
   'בילויים':       {e:'🎉', c:'#F59E0B'},
+  'בלתי צפוי':     {e:'⚡', c:'#FACC15'},
   'העברות':        {e:'🔁', c:'#818CF8'},
   'הכנסות':        {e:'💰', c:'#10B981'},
   'אחר':           {e:'•',  c:'#64748B'}
@@ -608,11 +609,11 @@ function expectedFixed(){
   const m = historyMonths().slice(-1)[0]; if (!m) return {};
   return Object.fromEntries(byCat(inMonth(m)).filter(([c]) => FIXED_CATS.includes(c)));
 }
-function budgetPlan(income, mode, custom){
+function budgetPlan(income, mode, custom, bufPct){
   const ms = historyMonths(), n = ms.length || 1;
   const avg = {};
   ms.forEach(m => byCat(inMonth(m)).forEach(([c, v]) => avg[c] = (avg[c] || 0) + v / n));
-  delete avg['העברות'];
+  delete avg['העברות']; delete avg['בלתי צפוי'];
   const saving = mode === 'none' ? 0 : mode === 'custom' ? (+custom || 0) : Math.round(income * (+mode) / 100 / 50) * 50;
   const up = (v, step) => Math.ceil(v / step) * step, down = (v, step) => Math.floor(v / step) * step;
   const fixed = Object.entries(expectedFixed()).map(([c, v]) => [c, Math.round(v)]).sort((a, b) => b[1] - a[1]);
@@ -620,11 +621,13 @@ function budgetPlan(income, mode, custom){
   const flexRaw = Object.entries(avg).filter(([c]) => !FIXED_CATS.includes(c) && v0(avg[c]));
   function v0(v){ return v >= 20; }
   const flexAvg = flexRaw.reduce((s, [, v]) => s + v, 0);
-  const available = income - saving - fixedSum;
+  // כרית לבלתי צפוי - אחוז מההכנסה, שמור מראש
+  const buffer = Math.round(income * (+bufPct || 0) / 100 / 50) * 50;
+  const available = income - saving - fixedSum - buffer;
   const scale = flexAvg > 0 && available < flexAvg ? Math.max(available, 0) / flexAvg : 1;
   const flex = flexRaw.map(([c, v]) => [c, scale < 1 ? down(v * scale, 50) : up(v, 50), Math.round(v)]).sort((a, b) => b[1] - a[1]);
   const flexSum = flex.reduce((s, [, v]) => s + v, 0);
-  return {months: ms, income, saving, fixed, fixedSum, flex, flexSum, flexAvg, scale, left: income - saving - fixedSum - flexSum};
+  return {months: ms, income, saving, buffer, fixed, fixedSum, flex, flexSum, flexAvg, scale, left: income - saving - fixedSum - buffer - flexSum};
 }
 function avgIncome(){
   const ms = historyMonths(); if (!ms.length) return 0;
@@ -632,25 +635,29 @@ function avgIncome(){
 }
 function sheetWizard(){
   const p = state.plan || {};
-  const income = p.income || avgIncome(), mode = p.savingMode || '10', custom = p.saving || '';
+  const income = p.income || avgIncome(), mode = p.savingMode || '10', custom = p.saving || '', buf = String(p.bufPct ?? '5');
   openSheet(`
     <h2>✨ בונה התקציב</h2>
-    <div class="muted">לפי ההוצאות שלך ב-${historyMonths().length || 0} החודשים האחרונים</div>
+    <div class="muted">לפי ההוצאות שלך ${historyMonths().length > 1 ? `ב-${historyMonths().length} החודשים האחרונים` : 'בחודש המלא האחרון'}</div>
     <div class="field"><label>הכנסה חודשית נטו (₪)</label><input id="wInc" type="number" inputmode="numeric" value="${income || ''}" placeholder="כמה נכנס בחודש?"></div>
     <div style="font-size:13px;color:var(--muted);margin-bottom:8px">כמה לחסוך כל חודש?</div>
     <div class="chips" id="wModes" style="flex-wrap:wrap">
       ${[['none', 'בלי חיסכון'], ['10', '10%'], ['15', '15%'], ['20', '20%'], ['custom', 'סכום אחר']].map(([k, l]) => `<button class="chip ${mode === k ? 'on' : ''}" data-wmode="${k}">${l}</button>`).join('')}
     </div>
     <div class="field" id="wCustomBox" style="display:${mode === 'custom' ? 'block' : 'none'}"><input id="wCustom" type="number" inputmode="numeric" value="${custom}" placeholder="סכום חיסכון חודשי"></div>
+    <div style="font-size:13px;color:var(--muted);margin:10px 0 8px">⚡ כרית להוצאות בלתי צפויות</div>
+    <div class="chips" style="flex-wrap:wrap">
+      ${[['0', 'בלי'], ['3', '3%'], ['5', '5%'], ['8', '8%']].map(([k, l]) => `<button class="chip ${buf === k ? 'on' : ''}" data-wbuf="${k}">${l}</button>`).join('')}
+    </div>
     <div id="wResult"></div>`);
-  $('sheet').dataset.wmode = mode;
+  $('sheet').dataset.wmode = mode; $('sheet').dataset.wbuf = buf;
   wizardCalc();
 }
 function wizardCalc(){
   const income = +$('wInc').value || 0, mode = $('sheet').dataset.wmode, custom = $('wCustom')?.value;
   const box = $('wResult');
   if (!income) { box.innerHTML = '<div class="empty">הזן הכנסה חודשית כדי לקבל הצעה</div>'; return; }
-  const r = budgetPlan(income, mode, custom);
+  const r = budgetPlan(income, mode, custom, $('sheet').dataset.wbuf);
   state._plan = r;
   const row = (c, v, sub) => `<div class="kv"><span>${(CATS[c] || CATS['אחר']).e} ${esc(c)}${sub ? `<div style="font-size:11.5px;color:var(--dim)">${sub}</div>` : ''}</span><b class="num">${fmt(v)}</b></div>`;
   const warn = r.scale < 1
@@ -660,10 +667,11 @@ function wizardCalc(){
     <div class="stats" style="margin:6px 0 4px">
       <div class="stat"><div class="k">הכנסה</div><div class="v num pos">${fmt(income)}</div></div>
       <div class="stat"><div class="k">חיסכון</div><div class="v num" style="color:var(--accent2)">${fmt(r.saving)}</div></div>
-      <div class="stat"><div class="k">להוצאות</div><div class="v num">${fmt(r.fixedSum + r.flexSum)}</div></div>
+      <div class="stat"><div class="k">להוצאות</div><div class="v num">${fmt(r.fixedSum + r.flexSum + r.buffer)}</div></div>
     </div>
     ${warn}
     ${r.fixed.length ? `<div style="font-weight:700;margin-top:12px">💳 הוצאות קבועות <span class="muted">· ${fmt(r.fixedSum)} · נמשך מהנתונים</span></div>${r.fixed.map(([c, v]) => row(c, v)).join('')}` : ''}
+    ${r.buffer ? `<div style="font-weight:700;margin-top:14px">⚡ כרית ביטחון</div>${row('בלתי צפוי', r.buffer, 'לדברים שבאים משום מקום - דוח, תיקון, מתנה')}` : ''}
     ${r.flex.length ? `<div style="font-weight:700;margin-top:14px">🛒 הוצאות משתנות <span class="muted">· ${fmt(r.flexSum)}</span></div>${r.flex.map(([c, v, a]) => row(c, v, 'ממוצע עד היום: ' + fmt(a))).join('')}` : '<div class="empty">אין מספיק היסטוריה עדיין</div>'}
     <button class="btn" style="margin-top:16px" data-act="applyplan">החלת התקציב</button>
     <div class="muted" style="text-align:center;margin-top:8px">אפשר לשנות כל קטגוריה אחר כך בלחיצה עליה</div>`;
@@ -832,7 +840,7 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.tab) { state.tab = d.tab; window.scrollTo(0, 0); render(); return; }
@@ -859,6 +867,11 @@ document.addEventListener('click', e => {
   }
   if (d.deldebt) { state.debts = state.debts.filter(y => y.id !== d.deldebt); LS.set('debts', state.debts); closeSheet(); render(); return; }
 
+  if (d.wbuf !== undefined) {
+    $('sheet').dataset.wbuf = d.wbuf;
+    $('sheet').querySelectorAll('[data-wbuf]').forEach(b => b.classList.toggle('on', b === el));
+    wizardCalc(); return;
+  }
   if (d.wmode) {
     $('sheet').dataset.wmode = d.wmode;
     $('sheet').querySelectorAll('[data-wmode]').forEach(b => b.classList.toggle('on', b === el));
@@ -914,8 +927,8 @@ document.addEventListener('click', e => {
   if (a === 'wizard') sheetWizard();
   if (a === 'applyplan') {
     const r = state._plan; if (!r) return;
-    state.budgets = Object.fromEntries(r.flex.map(([c, v]) => [c, v]).filter(([, v]) => v > 0));
-    state.plan = {income: r.income, savingMode: $('sheet').dataset.wmode, saving: r.saving};
+    state.budgets = Object.fromEntries([...r.flex, ['בלתי צפוי', r.buffer]].map(([c, v]) => [c, v]).filter(([, v]) => v > 0));
+    state.plan = {income: r.income, savingMode: $('sheet').dataset.wmode, saving: r.saving, bufPct: $('sheet').dataset.wbuf};
     LS.set('budgets', state.budgets); LS.set('plan', state.plan);
     closeSheet(); render(); toast('התקציב הוגדר ✓');
   }
