@@ -592,7 +592,7 @@ function insights(){
   const now = new Date(), dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), dayN = now.getDate();
 
   // 1. הוצאות קבועות מול הכנסה קבועה
-  if (regInc && fixedSum > regInc * 0.85) out.push({lvl: 'bad', icon: '⚖️', title: 'ההוצאות הקבועות אוכלות את ההכנסה הקבועה',
+  if (regInc && fixedSum > regInc * 0.85) out.push({txs: refList.filter(t => FIXED_CATS.includes(t.cat) && t.amount < 0), lvl: 'bad', icon: '⚖️', title: 'ההוצאות הקבועות אוכלות את ההכנסה הקבועה',
     text: `הקבועות (${fmt(fixedSum)}) הן ${Math.round(fixedSum / regInc * 100)}% מההכנסה הקבועה (${fmt(regInc)}). כל השאר תלוי בהכנסות מהצד.`,
     tip: totalInc > regInc ? `החודש ההכנסה הנוספת סוגרת את הפער. כשהיא נכנסת - שים בצד לפחות ${fmt(Math.max(fixedSum - regInc, 0) + 500)} לחודש שבו לא תהיה.` : 'שווה לבדוק איזו הוצאה קבועה אפשר להוריד: מנוי, חבילת תקשורת, או מחזור הלוואה.'});
 
@@ -625,53 +625,53 @@ function insights(){
     const pace = sp / (b * dayN / dim);
     if (sp > b) {
       const spare = Object.entries(B).map(([k, v]) => [k, v - (spent[k] || 0)]).filter(([k, v]) => k !== c && v > sp - b).sort((x, y) => y[1] - x[1])[0];
-      out.push({lvl: 'warn', icon: CATS[c]?.e || '•', title: `${c}: חרגת מהתקציב`, text: `הוצאת ${fmt(sp)} מתוך ${fmt(b)} - חריגה של ${fmt(sp - b)}.`,
+      out.push({txs: inMonth(cur).filter(t => t.cat === c && t.amount < 0), lvl: 'warn', icon: CATS[c]?.e || '•', title: `${c}: חרגת מהתקציב`, text: `הוצאת ${fmt(sp)} מתוך ${fmt(b)} - חריגה של ${fmt(sp - b)}.`,
         tip: spare ? `לא נורא - אפשר לאזן מ"${spare[0]}", שנשארו בה ${fmt(spare[1])}. ככה החודש עדיין נסגר בתקציב.` : 'מהיום ועד סוף החודש - רק הכרחי בקטגוריה הזו, וזה נסגר.'});
-    } else if (pace > 1.3 && dayN < dim - 3) out.push({lvl: 'warn', icon: CATS[c]?.e || '•', title: `${c}: קצב מהיר מהתקציב`,
+    } else if (pace > 1.3 && dayN < dim - 3) out.push({txs: inMonth(cur).filter(t => t.cat === c && t.amount < 0), lvl: 'warn', icon: CATS[c]?.e || '•', title: `${c}: קצב מהיר מהתקציב`,
       text: `הוצאת ${Math.round(sp / b * 100)}% מהתקציב ב-${Math.round(dayN / dim * 100)}% מהחודש.`,
       tip: `כדי לסיים בתקציב: עד ${fmt((b - sp) / (dim - dayN))} ליום עד סוף החודש.`});
   });
 
   // 5. הלוואות מול הכנסה
   const loans = fixed['הלוואות'] || 0;
-  if (loans && totalInc && loans / totalInc > 0.25) out.push({lvl: 'warn', icon: '🏦', title: 'החזרי ההלוואות כבדים',
+  if (loans && totalInc && loans / totalInc > 0.25) out.push({txs: refList.filter(t => t.cat === 'הלוואות' && t.amount < 0), lvl: 'warn', icon: '🏦', title: 'החזרי ההלוואות כבדים',
     text: `${fmt(loans)} בחודש - ${Math.round(loans / totalInc * 100)}% מההכנסות.`,
     tip: 'שווה לבקש מהבנק הצעה לאיחוד או מחזור הלוואות. לפני שחותמים - להשוות את העלות הכוללת, לא רק את ההחזר החודשי.'});
 
   // 6. אוכל בחוץ ומשלוחים
   const eatOut = refCat['אוכל בחוץ'] || 0, orders = refList.filter(t => t.cat === 'אוכל בחוץ' && t.amount < 0).length;
-  if (eatOut > 500 || orders >= 8) out.push({lvl: 'tip', icon: '🍔', title: 'אוכל בחוץ ומשלוחים',
+  if (eatOut > 500 || orders >= 8) out.push({txs: refList.filter(t => t.cat === 'אוכל בחוץ' && t.amount < 0), lvl: 'tip', icon: '🍔', title: 'אוכל בחוץ ומשלוחים',
     text: `ב${HEB_MONTHS[+ref.slice(5) - 1]}: ${orders} הזמנות, ${fmt(eatOut)} בסך הכל.`,
     tip: `החלפה של 2 משלוחים בשבוע בבישול בבית חוסכת בערך ${fmt(eatOut / Math.max(orders, 1) * 8)} בחודש.`});
 
   // 7. מנויים
   const subs = {}; refList.filter(t => t.cat === 'מנויים' && t.amount < 0).forEach(t => subs[t.description] = (subs[t.description] || 0) - t.amount);
   const subSum = Object.values(subs).reduce((a, b) => a + b, 0);
-  if (Object.keys(subs).length >= 2) out.push({lvl: 'tip', icon: '📱', title: `${Object.keys(subs).length} מנויים - ${fmt(subSum)} בחודש`,
+  if (Object.keys(subs).length >= 2) out.push({txs: refList.filter(t => t.cat === 'מנויים' && t.amount < 0), lvl: 'tip', icon: '📱', title: `${Object.keys(subs).length} מנויים - ${fmt(subSum)} בחודש`,
     text: Object.keys(subs).join(' · '), tip: `זה ${fmt(subSum * 12)} בשנה. מנוי שלא השתמשת בו החודש - שווה לבטל, תמיד אפשר לחזור.`});
 
   // 8. משיכות מזומן שלא רואים לאן הלכו
   const cashOut = refCat['מזומן'] || 0;
-  if (cashOut > 1000) out.push({lvl: 'tip', icon: '💵', title: 'מזומן "נעלם"', text: `משכת ${fmt(cashOut)} ב${HEB_MONTHS[+ref.slice(5) - 1]}, ולא רואים על מה הוא הלך.`,
+  if (cashOut > 1000) out.push({txs: refList.filter(t => t.cat === 'מזומן' && t.amount < 0), lvl: 'tip', icon: '💵', title: 'מזומן "נעלם"', text: `משכת ${fmt(cashOut)} ב${HEB_MONTHS[+ref.slice(5) - 1]}, ולא רואים על מה הוא הלך.`,
     tip: 'הוצאות מזומן גדולות (מעל 100 ש"ח) - לרשום ב"הוצאה ידנית". ככה רואים את התמונה המלאה.'});
 
   // 9. קניות קטנות אונליין
   const smalls = refList.filter(t => /aliexpress|temu|shein|amazon/i.test(t.description) && t.amount < 0);
-  if (smalls.length >= 5) out.push({lvl: 'tip', icon: '🛍️', title: `${smalls.length} קניות אונליין קטנות`, text: `ביחד ${fmt(-smalls.reduce((s, t) => s + t.amount, 0))} - קטן כל אחת, מצטבר ביחד.`,
+  if (smalls.length >= 5) out.push({txs: smalls, lvl: 'tip', icon: '🛍️', title: `${smalls.length} קניות אונליין קטנות`, text: `ביחד ${fmt(-smalls.reduce((s, t) => s + t.amount, 0))} - קטן כל אחת, מצטבר ביחד.`,
     tip: 'טריק פשוט: להשאיר בעגלה 48 שעות לפני שקונים. חצי מהדברים כבר לא נראים נחוצים.'});
 
   // 10. ניצול מסגרות כרטיסים
   cardsList().forEach(a => { const lim = state.limits.cards?.[a]; if (!lim) return; const u = cardUnbilled(a) / lim;
-    if (u > 0.7) out.push({lvl: u > 0.9 ? 'bad' : 'warn', icon: '💳', title: `${accLabel(a)}: ${Math.round(u * 100)}% מהמסגרת`, text: 'ניצול גבוה של המסגרת מכביד על החודשים הבאים.',
+    if (u > 0.7) out.push({txs: TX.filter(t => t.account === a && t.amount < 0 && (t.chargeDate || t.date) > today), lvl: u > 0.9 ? 'bad' : 'warn', icon: '💳', title: `${accLabel(a)}: ${Math.round(u * 100)}% מהמסגרת`, text: 'ניצול גבוה של המסגרת מכביד על החודשים הבאים.',
       tip: 'כדאי לעבור החודש לכרטיס אחר או לדביט, עד שהחיוב הבא יורד.'}); });
 
   // 11. תשלומים עתידיים
   const futureInst = (state.cache?.transactions || []).filter(t => !(t.account || '').includes('-') && t.amount < 0 && t.date > addDays(today, 31)).reduce((s, t) => s - t.amount, 0);
-  if (futureInst > 1500) out.push({lvl: 'tip', icon: '🧾', title: 'תשלומים שכבר מחכים בהמשך', text: `${fmt(futureInst)} בתשלומים עתידיים שכבר מתוכננים לרדת.`,
+  if (futureInst > 1500) out.push({txs: TX.filter(t => !t.isBank && t.account !== 'cash' && t.amount < 0 && t.date > addDays(today, 31)), lvl: 'tip', icon: '🧾', title: 'תשלומים שכבר מחכים בהמשך', text: `${fmt(futureInst)} בתשלומים עתידיים שכבר מתוכננים לרדת.`,
     tip: 'עד שהם יורדים - עדיף לא לפתוח עסקאות חדשות בתשלומים.'});
 
   // 12. עמלות
-  if ((refCat['עמלות'] || 0) > 15) out.push({lvl: 'tip', icon: '🧾', title: `עמלות בנק: ${fmt(refCat['עמלות'])} בחודש`, text: 'עמלות הן כסף שהולך לאיבוד.',
+  if ((refCat['עמלות'] || 0) > 15) out.push({txs: refList.filter(t => t.cat === 'עמלות'), lvl: 'tip', icon: '🧾', title: `עמלות בנק: ${fmt(refCat['עמלות'])} בחודש`, text: 'עמלות הן כסף שהולך לאיבוד.',
     tip: 'אפשר לבקש מהבנק מסלול עמלות מוזל או "סל בסיסי" - לרוב מסכימים בשיחה אחת.'});
 
   // 13. חיסכון
@@ -683,8 +683,10 @@ function insights(){
   if (prevSame && curExp < prevSame * 0.9 && dayN >= 5) out.push({lvl: 'good', icon: '🎉', title: 'מוציא פחות מהחודש שעבר', text: `${fmt(prevSame - curExp)} פחות מאותה נקודה בחודש הקודם.`, tip: 'ממשיכים ככה - וההפרש הזה יכול ללכת ישר לחיסכון.'});
 
   const order = {bad: 0, warn: 1, tip: 2, good: 3};
-  return out.sort((a, b) => order[a.lvl] - order[b.lvl]);
+  INSIGHTS = out.sort((a, b) => order[a.lvl] - order[b.lvl]);
+  return INSIGHTS;
 }
+let INSIGHTS = [];
 function healthScore(list){
   let sc = 100; list.forEach(i => sc -= i.lvl === 'bad' ? 20 : i.lvl === 'warn' ? 10 : i.lvl === 'tip' ? 3 : -5);
   sc = Math.max(0, Math.min(100, sc));
@@ -693,14 +695,29 @@ function healthScore(list){
 }
 const LVL = {bad: ['#FF6B7A', 'דחוף'], warn: ['#FBBF24', 'שים לב'], tip: ['#3DA5FF', 'טיפ'], good: ['#34D399', 'כל הכבוד']};
 function insightRow(i, full){
-  return `<div style="padding:12px 0;border-top:1px solid var(--line)">
+  const idx = INSIGHTS.indexOf(i), has = i.txs && i.txs.length;
+  return `<div style="padding:12px 0;border-top:1px solid var(--line);${has ? 'cursor:pointer' : ''}" ${has ? `data-insight="${idx}"` : ''}>
     <div style="display:flex;gap:10px;align-items:flex-start">
       <div class="ico" style="background:${LVL[i.lvl][0]}22;width:36px;height:36px;font-size:17px">${i.icon}</div>
       <div class="grow">
         <div style="font-weight:700;font-size:14.5px">${esc(i.title)} <span style="font-size:10.5px;color:${LVL[i.lvl][0]};font-weight:600">· ${LVL[i.lvl][1]}</span></div>
         <div style="font-size:13px;color:var(--muted);margin-top:2px;line-height:1.5">${esc(i.text)}</div>
         ${full || i.lvl !== 'tip' ? `<div style="font-size:13px;margin-top:6px;line-height:1.5;background:rgba(124,92,255,.1);padding:8px 10px;border-radius:10px">💡 ${esc(i.tip)}</div>` : ''}
+        ${has ? `<div style="font-size:12.5px;color:var(--accent2);margin-top:6px">לפירוט ההוצאות (${i.txs.length}) ‹</div>` : ''}
       </div></div></div>`;
+}
+function sheetInsight(idx){
+  const i = INSIGHTS[idx]; if (!i) return;
+  const g = {}; i.txs.forEach(t => { const x = g[t.description] = g[t.description] || {n: 0, sum: 0}; x.n++; x.sum += Math.abs(t.amount); });
+  const rows = Object.entries(g).sort((a, b) => b[1].sum - a[1].sum), total = rows.reduce((s, [, v]) => s + v.sum, 0);
+  openSheet(`<h2>${i.icon} ${esc(i.title)}</h2>
+    <div class="muted">${i.txs.length} תנועות · ${fmt(total)}</div>
+    <div style="font-weight:700;margin:14px 0 4px">לפי מקום</div>
+    ${rows.map(([d, v]) => `<div class="kv"><span>${esc(d)}<div style="font-size:11.5px;color:var(--dim)">${v.n} ${v.n === 1 ? 'פעם' : 'פעמים'}</div></span>
+      <span style="text-align:left"><b class="num">${fmt(v.sum)}</b><div class="bar" style="width:90px;margin-top:4px"><div style="width:${v.sum / rows[0][1].sum * 100}%;background:var(--accent)"></div></div></span></div>`).join('')}
+    <div style="font-weight:700;margin:16px 0 0">כל התנועות</div>
+    ${i.txs.slice().sort((a, b) => b.date.localeCompare(a.date)).map(t => txRow(t).replace('<div class="m">', `<div class="m">${dm(t.date)} · `)).join('')}
+    <div style="font-size:13px;margin-top:12px;line-height:1.5;background:rgba(124,92,255,.1);padding:8px 10px;border-radius:10px">💡 ${esc(i.tip)}</div>`);
 }
 function coachCard(){
   const list = insights(), h = healthScore(list);
@@ -1428,7 +1445,7 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-miextra],[data-savemi],[data-exptab],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-miextra],[data-savemi],[data-insight],[data-exptab],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.tab) { state.tab = d.tab; window.scrollTo(0, 0); render(); return; }
@@ -1455,6 +1472,7 @@ document.addEventListener('click', e => {
   }
   if (d.deldebt) { state.debts = state.debts.filter(y => y.id !== d.deldebt); LS.set('debts', state.debts); closeSheet(); render(); return; }
 
+  if (d.insight !== undefined) { sheetInsight(+d.insight); return; }
   if (d.exptab) { state.expTab = d.exptab; render(); return; }
   if (d.addmanual) { sheetManual(d.addmanual); return; }
   if (d.manual) { const m = state.manual.find(x => x.id === d.manual); if (m) sheetManual(m.type, m.id); return; }
