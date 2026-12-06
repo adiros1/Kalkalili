@@ -369,6 +369,7 @@ function loansCard(list){
       <div style="font-size:12.5px;color:var(--muted)">${rows.length} החזרים · ${list.length && sumInc(list) ? Math.round(total / sumInc(list) * 100) + '% מההכנסות' : ''}</div></div>
     </div>
     ${rows.map(([d, v]) => `<div class="kv"><span>${esc(d)} <small style="color:var(--dim)">· ${esc(accLabel(v.acc))}</small></span><b class="num">${fmt(v.sum)}</b></div>`).join('')}
+    <div class="kv" style="border-top:2px solid var(--line);font-size:16px"><b>סה"כ</b><b class="num" style="color:var(--red)">${fmt(total)}</b></div>
   </div>`;
 }
 
@@ -524,11 +525,14 @@ function viewDebts(){
   // החזרים שזוהו אוטומטית בחודש האחרון שיש בו נתונים
   const mk = monthKey(todayStr()), lastMk = inMonth(mk).some(t => t.cat === 'הלוואות') ? mk : prevMonth(mk);
   const det = {}; inMonth(lastMk).filter(t => t.cat === 'הלוואות' && t.amount < 0).forEach(t => det[t.description] = (det[t.description] || 0) - t.amount);
+  const detTotal = Object.values(det).reduce((s, v) => s + v, 0);
   return `
   <div class="card hero">
     <div class="k">יתרת חובות</div>
     <div class="big num">${fmt(totalRem)}</div>
     ${totalMon ? `<span class="pill bad">החזר חודשי <span class="num">${fmt(totalMon)}</span></span>` : ''}
+    ${detTotal ? `<div class="stats" style="grid-template-columns:1fr 1fr"><div class="stat"><div class="k">החזרים ב${HEB_MONTHS[+lastMk.slice(5) - 1]}</div><div class="v num neg">${fmt(detTotal)}</div></div>
+      <div class="stat"><div class="k">מתוך ההכנסות</div><div class="v num">${sumInc(inMonth(lastMk)) ? Math.round(detTotal / sumInc(inMonth(lastMk)) * 100) + '%' : '—'}</div></div></div>` : ''}
   </div>
   <div class="card">
     <h3>ההלוואות שלי</h3>
@@ -547,6 +551,7 @@ function viewDebts(){
   </div>
   ${Object.keys(det).length ? `<div class="card"><h3>החזרים שזוהו בתנועות · ${monthLabel(lastMk)}</h3>
     ${Object.entries(det).map(([k, v]) => `<div class="kv"><span>${esc(k)}</span><b class="num">${fmt(v)}</b></div>`).join('')}
+    <div class="kv" style="border-top:2px solid var(--line);font-size:16px"><b>סה"כ החזרים</b><b class="num" style="color:var(--red)">${fmt(detTotal)}</b></div>
     <div style="font-size:12px;color:var(--muted);margin-top:8px">החיובים האלה כבר נספרים בהוצאות. הרשימה למעלה היא למעקב אחרי היתרות.</div></div>` : ''}`;
 }
 
