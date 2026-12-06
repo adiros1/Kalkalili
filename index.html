@@ -260,9 +260,12 @@ function processData(){
   const raw = state.cache?.transactions || [];
   TX = raw.map(t => {
     const isBank = (t.account || '').includes('-');
-    const cardCharge = isBank && t.amount < 0 && CARD_CHARGE_RX.test(t.description + ' ' + t.memo);
+    // החזר הלוואה שמנותב דרך חברת האשראי (למשל ישראכרט 700) - זו הלוואה, לא חיוב כרטיס
+    const routedLoan = isBank && t.amount < 0 && /מנותב|הלווא/.test(t.memo || '');
+    const cardCharge = !routedLoan && isBank && t.amount < 0 && CARD_CHARGE_RX.test(t.description + ' ' + t.memo);
     const inst = (t.memo || '').match(/(\d+)\s*מתוך\s*(\d+)/);
-    return {...t, isBank, cardCharge, cat: categorize(t), installment: inst ? `${inst[1]}/${inst[2]}` : null};
+    const cat = routedLoan && !state.overrides[txKey(t)] && !state.merchant[t.description] ? 'הלוואות' : categorize(t);
+    return {...t, isBank, cardCharge, cat, installment: inst ? `${inst[1]}/${inst[2]}` : null};
   }).filter(t => !(state.hideCardCharges && t.cardCharge))
     .sort((a, b) => b.date.localeCompare(a.date));
 }
