@@ -229,6 +229,7 @@ const state = {
   merchant: LS.get('merchant', {}),    // שם עסק -> category (כולל תנועות עתידיות)
   budgets: LS.get('budgets', {}),      // category -> amount
   goals: LS.get('goals', []),          // [{id,name,emoji,target,saved}]
+  regInc: LS.get('regInc', null),      // הכנסה קבועה מוגדרת: {desc, amount, day}
   manual: LS.get('manual', []),        // הכנסות/הוצאות ידניות (מזומן, ביטוח לאומי...)
   cardNames: LS.get('cardNames', {}),  // מספר כרטיס -> שם (כאל, ישראכרט...)
   expTab: 'cards',
@@ -436,7 +437,7 @@ function viewHome(){
   return `
   ${askInc ? `<div class="card" style="border:1px solid #7C5CFF55">
     <div style="font-weight:700;font-size:15.5px">📅 חודש חדש - ${monthLabel(mk)}</div>
-    <div style="color:var(--muted);font-size:13.5px;margin:4px 0 12px">צפויה החודש הכנסה רגילה של <span class="num">${fmt(state.plan.income)}</span>, או שמשהו שונה?</div>
+    <div style="color:var(--muted);font-size:13.5px;margin:4px 0 12px">צפויה החודש הכנסה רגילה של <span class="num">${fmt(state.regInc?.amount ?? state.plan.income)}</span>, או שמשהו שונה?</div>
     <div class="row2" style="margin:0"><button class="btn" data-act="incnormal">כרגיל ✓</button><button class="btn ghost" data-act="monthinc">שונה החודש</button></div>
   </div>` : ''}
   ${mk === monthKey(todayStr()) ? balanceCard() : ''}
@@ -519,10 +520,20 @@ function nextOccur(day){
 }
 // ההכנסה הקבועה (משכורת) - לפי ההפקדה הגדולה בחודש המלא האחרון
 function regularIncomeStatus(){
+  const today = todayStr(), cur = monthKey(today);
+  if (state.regInc) {
+    const ri = state.regInc, [y, m] = cur.split('-').map(Number), last = new Date(y, m, 0).getDate();
+    const due = `${cur}-${pad(Math.min(ri.day, last))}`, amount = state.monthInc[cur]?.income ?? ri.amount;
+    const words = ri.desc.split(/\s+/).filter(w => w.length > 2);
+    const rec = TX.filter(t => t.isBank && t.amount > 0 && t.date >= addDays(due, -7) && t.date <= addDays(due, 12) && t.date <= today &&
+      (Math.abs(t.amount - amount) <= Math.max(50, amount * 0.03) || words.some(w => t.description.includes(w)))).sort((a, b) => b.amount - a.amount)[0];
+    if (rec) return {received: true, date: rec.date, amount: rec.amount, desc: ri.desc, day: ri.day};
+    return {received: false, date: today > addDays(due, 12) ? nextOccur(ri.day) : due, amount, desc: ri.desc, day: ri.day};
+  }
   const ref = historyMonths().slice(-1)[0]; if (!ref) return null;
   const incTx = TX.filter(t => t.isBank && monthKey(t.date) === ref && t.amount > 0).sort((a, b) => b.amount - a.amount)[0];
   if (!incTx) return null;
-  const today = todayStr(), cur = monthKey(today), day = +incTx.date.slice(8, 10);
+  const day = +incTx.date.slice(8, 10);
   const thisMonth = `${cur}-${pad(Math.min(day, 28))}`;
   const rec = TX.filter(t => t.isBank && t.amount > 0 && t.date >= addDays(thisMonth, -15) && t.date <= today &&
     (t.description === incTx.description || Math.abs(t.amount - incTx.amount) <= incTx.amount * 0.2)).sort((a, b) => b.amount - a.amount)[0];
@@ -622,7 +633,7 @@ function planSaving(inc){
 }
 const planBuffer = inc => Math.round(inc * (+(state.plan?.bufPct ?? 0)) / 100 / 50) * 50;
 // הכנסה צפויה בחודש = הכנסה קבועה (או מה שעודכן לחודש) + הכנסות נוספות שהוזנו
-const regIncome = mk => state.monthInc[mk]?.income ?? state.plan?.income ?? 0;
+const regIncome = mk => state.monthInc[mk]?.income ?? state.regInc?.amount ?? state.plan?.income ?? 0;
 const effIncome = mk => regIncome(mk) + manualIncome(mk);
 function monthSaving(mk){
   const p = state.plan; if (!p) return 0;
@@ -830,9 +841,10 @@ function viewIncome(){
     <span class="pill">קבועה <span class="num">${fmt(r ? r.amount : 0)}</span> · נוספות <span class="num">${fmt(total - (r ? r.amount : 0))}</span></span>
   </div>
   <div class="card">
-    <h3>💼 הכנסה קבועה <a data-act="monthinc">שינוי סכום</a></h3>
-    ${r ? `<div class="kv" style="border:0"><span>${esc(r.desc)}<div style="font-size:12px;color:${r.received ? 'var(--green)' : 'var(--muted)'}">${r.received ? 'נכנסה ב-' + dm(r.date) + ' ✓' : 'צפויה בסביבות ' + dm(r.date)}</div></span><b class="num pos" style="font-size:20px">${fmt(r.amount)}</b></div>`
-      : '<div class="empty" style="padding:14px">עוד אין מספיק נתונים לזהות הכנסה קבועה</div>'}
+    <h3>💼 הכנסה קבועה <a data-act="setreginc">${state.regInc ? 'עריכה' : 'הגדרה'}</a></h3>
+    ${r ? `<div class="kv" style="border:0"><span>${esc(r.desc)}<div style="font-size:12px;color:${r.received ? 'var(--green)' : 'var(--muted)'}">${r.received ? 'נכנסה ב-' + dm(r.date) + ' ✓' : (state.regInc ? 'צפויה ב-' : 'צפויה בסביבות ') + dm(r.date)}${state.regInc ? ` · כל חודש ב-${state.regInc.day}` : ''}</div></span><b class="num pos" style="font-size:20px">${fmt(r.amount)}</b></div>
+      ${state.regInc ? `<a data-act="monthinc" style="font-size:12.5px;color:var(--accent2);cursor:pointer">סכום שונה רק החודש?</a>` : `<div style="font-size:12px;color:var(--dim);margin-top:4px">זוהה אוטומטית מהחודש הקודם. לא נכון? לחץ "הגדרה"</div>`}`
+      : '<div class="empty" style="padding:14px">לחץ "הגדרה" כדי להגדיר את ההכנסה הקבועה</div>'}
   </div>
   <div class="card">
     <h3>➕ הכנסות נוספות החודש</h3>
@@ -983,7 +995,7 @@ function avgIncome(){
 }
 function sheetWizard(){
   const p = state.plan || {};
-  const income = p.income || avgIncome(), mode = p.savingMode || '10', custom = p.saving || '', buf = String(p.bufPct ?? '5');
+  const income = state.regInc?.amount || p.income || avgIncome(), mode = p.savingMode || '10', custom = p.saving || '', buf = String(p.bufPct ?? '5');
   openSheet(`
     <h2>✨ בונה התקציב</h2>
     <div class="muted">לפי ההוצאות שלך ${historyMonths().length > 1 ? `ב-${historyMonths().length} החודשים האחרונים` : 'בחודש המלא האחרון'}</div>
@@ -1303,13 +1315,31 @@ document.addEventListener('click', e => {
   if (a === 'settings') sheetSettings();
   if (a === 'wizard') sheetWizard();
   if (a === 'setbal') sheetBalance();
+  if (a === 'setreginc') {
+    const ri = state.regInc || {desc: '', amount: '', day: 10};
+    openSheet(`<h2>💼 הכנסה קבועה</h2><div class="muted">ההכנסה שנכנסת לבנק כל חודש (משכורת, קצבה, ביטוח לאומי)</div>
+      <div class="field"><label>שם</label><input id="riDesc" value="${esc(ri.desc)}" placeholder="למשל: ביטוח לאומי"></div>
+      <div style="display:flex;gap:10px"><div class="field" style="flex:2"><label>סכום חודשי (₪)</label><input id="riAmt" type="number" inputmode="decimal" value="${ri.amount}"></div>
+      <div class="field" style="flex:1"><label>יום בחודש</label><input id="riDay" type="number" inputmode="numeric" min="1" max="31" value="${ri.day}"></div></div>
+      <button class="btn" data-act="savereginc">שמירה</button>
+      ${state.regInc ? '<button class="btn ghost" style="margin-top:10px" data-act="delreginc">חזרה לזיהוי אוטומטי</button>' : ''}`);
+  }
+  if (a === 'savereginc') {
+    const desc = $('riDesc').value.trim(), amount = +$('riAmt').value, day = Math.min(Math.max(+$('riDay').value || 1, 1), 31);
+    if (!desc || !amount) { toast('צריך שם וסכום'); return; }
+    state.regInc = {desc, amount, day}; LS.set('regInc', state.regInc);
+    // סכום שהוזן קודם לחודש הנוכחי כבר לא רלוונטי
+    delete state.monthInc[monthKey(todayStr())]; LS.set('monthInc', state.monthInc);
+    closeSheet(); render(); toast('ההכנסה הקבועה עודכנה');
+  }
+  if (a === 'delreginc') { state.regInc = null; LS.set('regInc', null); closeSheet(); render(); }
   if (a === 'cfdetail') sheetCashflow();
   if (a === 'savebal') {
     const v = $('balAmt').value; if (v === '') { toast('הזן יתרה'); return; }
     state.balance = {amount: +v, date: todayStr()}; LS.set('balance', state.balance); closeSheet(); render(); toast('היתרה נשמרה');
   }
   if (a === 'monthinc') { if (!state.plan) { toast('קודם בונים תקציב בלשונית תקציב'); return; } sheetMonthInc(); }
-  if (a === 'incnormal') { state.monthInc[state.month] = {income: state.plan.income, extraTo: 'saving'}; LS.set('monthInc', state.monthInc); render(); toast('מעולה - חודש רגיל'); }
+  if (a === 'incnormal') { state.monthInc[state.month] = {income: state.regInc?.amount ?? state.plan.income, extraTo: 'saving'}; LS.set('monthInc', state.monthInc); render(); toast('מעולה - חודש רגיל'); }
   if (a === 'applyplan') {
     const r = state._plan; if (!r) return;
     state.budgets = Object.fromEntries([...r.flex, ['בלתי צפוי', r.buffer]].map(([c, v]) => [c, v]).filter(([, v]) => v > 0));
