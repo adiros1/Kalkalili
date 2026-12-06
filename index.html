@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-m';
+const APP_VERSION = '2026.12.06-n';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1182,6 +1182,66 @@ function forecastData(mk){
   const mp = monthPlan(mk), sav = mp.saving, pay = mp.payoff, outSum = fixedSum + varSum;
   return {mk, inItems, inSum, fixed, fixedSum, B, varSum, sav, pay, outSum, left: inSum - outSum - sav - pay};
 }
+// ---------- על מה הולך הכי הרבה כסף (30 יום אחרונים) + רעיונות לחיסכון ----------
+const SKIP_TOP = ['העברות', 'מזומן', 'הלוואות', 'שכירות', 'הכנסות', 'עמלות', 'ביטוח'];
+function topSpend(){
+  const to = todayStr(), from = addDays(to, -30);
+  const list = TX.filter(t => t.amount < 0 && t.date > from && t.date <= to && !SKIP_TOP.includes(t.cat));
+  const g = {};
+  list.forEach(t => { const k = t.description.trim(); const x = g[k] = g[k] || {name: k, cat: t.cat, n: 0, sum: 0}; x.n++; x.sum -= t.amount; });
+  const merchants = Object.values(g).sort((a, b) => b.sum - a.sum);
+  const cats = {}; list.forEach(t => cats[t.cat] = (cats[t.cat] || 0) - t.amount);
+  return {merchants, cats, total: list.reduce((a, t) => a - t.amount, 0), list};
+}
+function savingIdeas(ts){
+  const ideas = [], r50 = v => Math.round(v / 50) * 50, M = ts.merchants, C = ts.cats;
+  const rx = (re, cat) => M.filter(m => re.test(m.name) && (!cat || m.cat === cat));
+  // משלוחים ואוכל בחוץ
+  const out = C['אוכל בחוץ'] || 0, deliv = rx(/wolt|וולט|תן ביס|10bis|משלוח/i);
+  if (out >= 300) ideas.push({cat: 'אוכל בחוץ', e: '🍔', t: `אוכל בחוץ: <b class="num">${fmt(out)}</b> בחודש${deliv.length ? ` (מזה משלוחים ${fmt(deliv.reduce((a, m) => a + m.sum, 0))} ב-${deliv.reduce((a, m) => a + m.n, 0)} הזמנות)` : ''}`, s: r50(out * .35), how: 'להחליף כשליש מהארוחות בבישול/אוכל מהבית'});
+  // מוניות
+  const taxi = rx(/gett|גט |yango|יאנגו|מונית|uber/i), taxiSum = taxi.reduce((a, m) => a + m.sum, 0);
+  if (taxiSum >= 200) ideas.push({e: '🚕', t: `מוניות: <b class="num">${fmt(taxiSum)}</b> ב-${taxi.reduce((a, m) => a + m.n, 0)} נסיעות`, s: r50(taxiSum * .4), how: 'חלק מהנסיעות ברכב/תחבורה ציבורית, או לתכנן מראש'});
+  // דלק
+  const fuel = rx(/סונול|פז|דלק|דור אלון|ten|yellow|יילו/i, 'דלק ותחבורה'), fuelSum = fuel.reduce((a, m) => a + m.sum, 0);
+  if (fuelSum >= 600) ideas.push({cat: 'דלק ותחבורה', e: '⛽', t: `דלק: <b class="num">${fmt(fuelSum)}</b> ב-${fuel.reduce((a, m) => a + m.n, 0)} תדלוקים`, s: r50(fuelSum * .06), how: 'מועדון/אפליקציית הנחות דלק (פז, סונול, דלק) או תחנה בשירות עצמי - כ-5%-7% הנחה'});
+  // קניות קטנות ותכופות (מכולות, אליאקספרס)
+  const small = M.filter(m => m.n >= 4 && m.sum / m.n < 80 && !['אוכל בחוץ', 'מנויים', 'תקשורת'].includes(m.cat));
+  if (small.length) { const sm = small.reduce((a, m) => a + m.sum, 0), n = small.reduce((a, m) => a + m.n, 0);
+    if (sm >= 150) ideas.push({e: '🧾', t: `${n} קניות קטנות (${small.slice(0, 3).map(m => esc(m.name)).join(', ')}): <b class="num">${fmt(sm)}</b>`, s: r50(sm * .3), how: 'קניות "על הדרך" מצטברות - לרכז לקנייה מתוכננת אחת בשבוע'}); }
+  // סופר: מכולות יקרות
+  const conv = rx(/am:?pm|אם פם|city|סיטי|אקספרס|express|טיב טעם|יינות ביתן/i), convSum = conv.reduce((a, m) => a + m.sum, 0);
+  if (convSum >= 150) ideas.push({cat: 'סופר', e: '🛒', t: `סופר שכונתי/מכולת: <b class="num">${fmt(convSum)}</b>`, s: r50(convSum * .2), how: 'אותם מוצרים ברשת זולה (רמי לוי, אושר עד, ויקטורי) - בערך 15%-25% פחות'});
+  // מנויים
+  const subs = M.filter(m => m.cat === 'מנויים'), subSum = subs.reduce((a, m) => a + m.sum, 0);
+  if (subs.length >= 2) ideas.push({cat: 'מנויים', e: '📱', t: `${subs.length} מנויים: <b class="num">${fmt(subSum)}</b> בחודש`, s: r50(Math.min(...subs.map(m => m.sum))), how: `לעבור על הרשימה (${subs.map(m => esc(m.name)).join(', ')}) ולבטל מה שלא משתמשים בו`});
+  // קטגוריה גדולה מעל התקציב
+  const B = monthBudgets(monthKey(todayStr()));
+  Object.entries(C).filter(([c, v]) => B[c] && v > B[c] * 1.15 && !ideas.some(i => i.cat === c)).sort((a, b) => (b[1] - B[b[0]]) - (a[1] - B[a[0]])).slice(0, 1)
+    .forEach(([c, v]) => ideas.push({e: CATS[c]?.e || '📌', t: `${esc(c)}: <b class="num">${fmt(v)}</b> מול תקציב ${fmt(B[c])}`, s: r50(v - B[c]), how: 'לחזור לגבול התקציב - לחץ על הקטגוריה בלשונית תקציב לראות לאן הלך'}));
+  return ideas.filter(i => i.s >= 50).sort((a, b) => b.s - a.s).slice(0, 4);
+}
+function topSpendCard(){
+  const ts = topSpend(), top = ts.merchants.slice(0, 4);
+  if (!top.length) return '';
+  const ideas = savingIdeas(ts), tot = ideas.reduce((a, i) => a + i.s, 0);
+  return `<div class="card">
+    <h3>🔥 על מה הולך הכי הרבה · 30 יום</h3>
+    ${top.map((m, i) => `<div class="kv" data-merchant="${esc(m.name)}" style="cursor:pointer"><span>${i + 1}. ${CATS[m.cat]?.e || ''} ${esc(m.name)}<div style="font-size:11.5px;color:var(--dim)">${esc(m.cat)} · ${m.n} ${m.n === 1 ? 'פעם' : 'פעמים'} · ${Math.round(m.sum / ts.total * 100)}% מההוצאות המשתנות</div></span><b class="num">${fmt(m.sum)}</b></div>`).join('')}
+    ${ideas.length ? `<div style="font-weight:700;margin:16px 0 6px">💡 איפה אפשר לחסוך <span style="color:var(--green)">· עד ~<span class="num">${fmt(tot)}</span> בחודש</span></div>
+    ${ideas.map(i => `<div style="padding:8px 0;border-top:1px solid var(--line);font-size:13.5px;line-height:1.55">
+      <div>${i.e} ${i.t}</div>
+      <div style="color:var(--muted)">${i.how} ← <span style="color:var(--green)">חיסכון של ~<span class="num">${fmt(i.s)}</span></span></div></div>`).join('')}` : ''}
+  </div>`;
+}
+function sheetMerchant(name){
+  const to = todayStr(), from = addDays(to, -30);
+  const list = TX.filter(t => t.amount < 0 && t.description.trim() === name && t.date > from && t.date <= to).sort((a, b) => b.date.localeCompare(a.date));
+  const sum = list.reduce((a, t) => a - t.amount, 0);
+  openSheet(`<h2>${esc(name)}</h2><div class="muted">30 הימים האחרונים · ${list.length} ${list.length === 1 ? 'עסקה' : 'עסקאות'}</div>
+    <div class="num" style="font-size:28px;font-weight:800;margin:10px 0">${fmt(sum)}</div>
+    ${list.map(t => txRow(t).replace('<div class="m">', `<div class="m">${dm(t.date)} · `)).join('')}`);
+}
 const fline = (l, v, col) => `<div style="display:flex;justify-content:space-between;padding:3px 0;color:var(--muted);font-size:13px"><span>${l}</span><b class="num" style="color:${col || 'var(--text)'}">${v}</b></div>`;
 // ---------- לשונית סיכום: כל הסיכומים במקום אחד ----------
 function viewSummary(){
@@ -1218,6 +1278,7 @@ function viewSummary(){
     </div>`}
   </div>
   ${depositCard()}
+  ${topSpendCard()}
   <div class="card">
     <h3>🔮 המחזור הבא · <span dir="ltr">${cycleRange(nf.mk)}</span></h3>
     <div class="stats" style="margin-top:0">
@@ -1715,7 +1776,7 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-exptab],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-exptab],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.tab) { goTab(d.tab); return; }
@@ -1744,6 +1805,7 @@ document.addEventListener('click', e => {
 
   if (d.insight !== undefined) { sheetInsight(+d.insight); return; }
   if (d.catdetail) { sheetCatDetail(d.catdetail); return; }
+  if (d.merchant) { sheetMerchant(d.merchant); return; }
   if (d.exptab) { state.expTab = d.exptab; render(); return; }
   if (d.addmanual) { sheetManual(d.addmanual); return; }
   if (d.manual) { const m = state.manual.find(x => x.id === d.manual); if (m) sheetManual(m.type, m.id); return; }
