@@ -1325,7 +1325,7 @@ function wizardCalc(){
   state._plan = r;
   const row = (c, v, sub) => `<div class="kv"><span>${(CATS[c] || CATS['אחר']).e} ${esc(c)}${sub ? `<div style="font-size:11.5px;color:var(--dim)">${sub}</div>` : ''}</span><b class="num">${fmt(v)}</b></div>`;
   const warn = r.scale < 1
-    ? `<div class="pill bad" style="margin:10px 0;white-space:normal;line-height:1.5">כדי לעמוד ביעד צריך לצמצם את ההוצאות המשתנות בכ-${Math.round((1 - r.scale) * 100)}%</div>`
+    ? `<div class="pill bad" style="margin:10px 0;white-space:normal;line-height:1.5">בהכנסה הזו לבד צריך לצמצם את ההוצאות המשתנות בכ-${Math.round((1 - r.scale) * 100)}%${oneTimeIncome(monthKey(todayStr())) || recurringIncome() ? '. בחודשים עם הכנסה נוספת (כמו המזומן) התקציב יגדל אוטומטית' : ''}</div>`
     : r.left > 0 ? `<div class="pill good" style="margin:10px 0;white-space:normal;line-height:1.5">נשארים <span class="num">${fmt(r.left)}</span> לא מוקצים - אפשר להגדיל את החיסכון</div>` : '';
   box.innerHTML = `
     <div class="stats" style="margin:6px 0 4px">
@@ -1653,7 +1653,8 @@ document.addEventListener('click', e => {
   if (a === 'incnormal') { state.monthInc[state.month] = {income: state.regInc?.amount ?? state.plan.income, extraTo: 'saving'}; LS.set('monthInc', state.monthInc); render(); toast('מעולה - חודש רגיל'); }
   if (a === 'applyplan') {
     const r = state._plan; if (!r) return;
-    state.budgets = Object.fromEntries([...r.flex, ['בלתי צפוי', r.buffer]].map(([c, v]) => [c, v]).filter(([, v]) => v > 0));
+    // שומרים את התקציב המלא (לפי ההוצאות בפועל). בכל חודש הוא מוקטן אוטומטית לפי ההכנסה של אותו חודש
+    state.budgets = Object.fromEntries([...r.flex.map(([c, v, a]) => [c, Math.ceil(a / 50) * 50]), ['בלתי צפוי', r.buffer]].filter(([, v]) => v > 0));
     state.plan = {income: r.income, savingMode: $('sheet').dataset.wmode, saving: r.saving, bufPct: $('sheet').dataset.wbuf};
     LS.set('budgets', state.budgets); LS.set('plan', state.plan);
     closeSheet(); render(); toast('התקציב הוגדר ✓');
