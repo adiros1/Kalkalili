@@ -999,7 +999,8 @@ function sheetWizard(){
   openSheet(`
     <h2>✨ בונה התקציב</h2>
     <div class="muted">לפי ההוצאות שלך ${historyMonths().length > 1 ? `ב-${historyMonths().length} החודשים האחרונים` : 'בחודש המלא האחרון'}</div>
-    <div class="field"><label>הכנסה חודשית נטו (₪)</label><input id="wInc" type="number" inputmode="numeric" value="${income || ''}" placeholder="כמה נכנס בחודש?"></div>
+    <div class="field"><label>הכנסה קבועה חודשית (₪)</label><input id="wInc" type="number" inputmode="numeric" value="${income || ''}" placeholder="כמה נכנס בחודש?"></div>
+    ${manualIncome(monthKey(todayStr())) ? `<div class="muted" style="margin:-4px 0 12px;line-height:1.5">💡 הכנסות נוספות שהזנת ל${HEB_MONTHS[new Date().getMonth()]} (<span class="num">${fmt(manualIncome(monthKey(todayStr())))}</span>) לא צריך לכלול כאן - הן מתווספות אוטומטית רק לחודש שלהן</div>` : ''}
     <div style="font-size:13px;color:var(--muted);margin-bottom:8px">כמה לחסוך כל חודש?</div>
     <div class="chips" id="wModes" style="flex-wrap:wrap">
       ${[['none', 'בלי חיסכון'], ['10', '10%'], ['15', '15%'], ['20', '20%'], ['custom', 'סכום אחר']].map(([k, l]) => `<button class="chip ${mode === k ? 'on' : ''}" data-wmode="${k}">${l}</button>`).join('')}
