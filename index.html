@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-l';
+const APP_VERSION = '2026.12.06-m';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -951,6 +951,16 @@ function planSaving(inc){
   if (p.savingMode === 'custom') return p.saving || 0;
   return Math.round(inc * (+p.savingMode) / 100 / 50) * 50;
 }
+// גודל המינוס הנוכחי בעו"ש (הנקודה הנמוכה הצפויה בחודש הקרוב)
+function overdraftNow(){
+  const cf = cashflow(); if (cf.now === null) return 0;
+  return Math.max(0, -Math.min(cf.now, cf.min?.bal ?? cf.now));
+}
+// קיזוז מינוס חודשי: רק כל עוד יש מינוס. כשהמינוס נסגר - הסכום עובר לחיסכון
+function planPayoff(){
+  const p = state.plan; if (!p || !p.payoff) return 0;
+  const od = overdraftNow(); return od > 0 ? Math.min(p.payoff, Math.ceil(od / 50) * 50) : 0;
+}
 const planBuffer = inc => Math.round(inc * (+(state.plan?.bufPct ?? 0)) / 100 / 50) * 50;
 // הכנסה צפויה בחודש = הכנסה קבועה (או מה שעודכן לחודש) + הכנסות נוספות שהוזנו
 const regIncome = mk => state.monthInc[mk]?.income ?? state.regInc?.amount ?? state.plan?.income ?? 0;
@@ -959,8 +969,9 @@ const effIncome = mk => regIncome(mk) + manualIncome(mk);
 function monthPlan(mk){
   const p = state.plan; if (!p) return {budgets: state.budgets, saving: 0, surplus: 0, inc: effIncome(mk), fixedSum: 0, buf: 0};
   const inc = effIncome(mk), fixedSum = Object.values(expectedFixed()).reduce((a, b) => a + b, 0);
-  const buf = planBuffer(inc), sav = planSaving(inc), extraTo = state.monthInc[mk]?.extraTo;
-  const avail = inc - fixedSum - buf - sav;
+  const buf = planBuffer(inc), pay = planPayoff(), extraTo = state.monthInc[mk]?.extraTo;
+  const sav = planSaving(inc) + (state.plan.payoff && !pay ? state.plan.payoff : 0);
+  const avail = inc - fixedSum - buf - sav - pay;
   const flexCats = Object.keys(state.budgets).filter(c => c !== 'בלתי צפוי' && !FIXED_CATS.includes(c));
   const flexBase = flexCats.reduce((s, c) => s + state.budgets[c], 0);
   let f = flexBase > 0 ? Math.max(avail, 0) / flexBase : 0;
@@ -968,10 +979,11 @@ function monthPlan(mk){
   const budgets = Object.fromEntries(Object.entries(state.budgets).filter(([c]) => !FIXED_CATS.includes(c))
     .map(([c, v]) => [c, c === 'בלתי צפוי' ? buf : Math.floor(v * f / 50) * 50]));
   const used = Object.values(budgets).reduce((a, b) => a + b, 0);
-  const surplus = Math.max(inc - fixedSum - sav - used, 0);
-  return {budgets, saving: sav, surplus, inc, fixedSum, buf, short: avail < 0 ? -avail : 0};
+  const surplus = Math.max(inc - fixedSum - sav - pay - used, 0);
+  return {budgets, saving: sav, payoff: pay, surplus, inc, fixedSum, buf, short: avail < 0 ? -avail : 0};
 }
 const monthSaving = mk => monthPlan(mk).saving;
+const monthPayoff = mk => monthPlan(mk).payoff;
 const monthBudgets = mk => monthPlan(mk).budgets;
 function sheetMonthInc(){
   const mk = monthKey(todayStr()) === state.month ? state.month : state.month;
@@ -1039,9 +1051,10 @@ function viewBudget(){
       <a data-act="monthinc" style="color:var(--accent2);cursor:pointer">שינוי</a></div>
       ${(() => { const mp = monthPlan(state.month); return `
       <div style="margin-top:6px;font-size:13px;color:var(--muted)">🔒 קבועות (כולל שכירות): <b class="num" style="color:var(--text)">${fmt(mp.fixedSum)}</b></div>
+      ${mp.payoff ? `<div style="margin-top:6px;font-size:13px;color:var(--muted)">🔻 קיזוז מינוס: <b class="num" style="color:var(--accent2)">${fmt(mp.payoff)}</b> <span style="color:var(--dim)">(מינוס נוכחי ${fmt(overdraftNow())} · ~${Math.ceil(overdraftNow() / mp.payoff)} חודשים לסגירה)</span></div>` : ''}
       ${mp.saving ? `<div style="margin-top:6px;font-size:13px;color:var(--muted)">🐷 חיסכון מתוכנן: <b class="num" style="color:var(--green)">${fmt(mp.saving)}</b></div>` : ''}
       ${mp.surplus >= 50 ? `<div style="margin-top:6px;font-size:13px;color:var(--muted)">✨ עודף לא מוקצה: <b class="num" style="color:var(--green)">${fmt(mp.surplus)}</b> <span style="color:var(--dim)">${(() => { const n = cashflow().now; return n !== null && n < 0 ? `- עדיף לסגור איתו את המינוס בעו"ש (${sfmt(n)})` : '- אפשר להעביר לחיסכון'; })()}</span></div>` : ''}
-      ${mp.short ? `<div class="pill bad" style="margin-top:8px;white-space:normal">חסרים ${fmt(mp.short)} כדי לכסות את הקבועות והחיסכון</div>` : ''}`; })()}` : ''}
+      ${mp.short ? `<div class="pill bad" style="margin-top:8px;white-space:normal">חסרים ${fmt(mp.short)} כדי לכסות את הקבועות${mp.payoff ? ', הקיזוז' : ''} והחיסכון</div>` : ''}`; })()}` : ''}
     <button class="btn" style="margin-top:16px" data-act="wizard">✨ ${totalB ? 'בנה תקציב מחדש' : 'בנה לי תקציב'}</button>
   </div>
   ${fixedCats.length ? `<div class="card">
@@ -1166,8 +1179,8 @@ function forecastData(mk){
   const inSum = inItems.reduce((s, i) => s + i.amount, 0);
   const fixed = expectedFixed(), fixedSum = Object.values(fixed).reduce((s, v) => s + v, 0);
   const B = monthBudgets(mk), varSum = Object.values(B).reduce((s, v) => s + v, 0);
-  const sav = monthSaving(mk), outSum = fixedSum + varSum;
-  return {mk, inItems, inSum, fixed, fixedSum, B, varSum, sav, outSum, left: inSum - outSum - sav};
+  const mp = monthPlan(mk), sav = mp.saving, pay = mp.payoff, outSum = fixedSum + varSum;
+  return {mk, inItems, inSum, fixed, fixedSum, B, varSum, sav, pay, outSum, left: inSum - outSum - sav - pay};
 }
 const fline = (l, v, col) => `<div style="display:flex;justify-content:space-between;padding:3px 0;color:var(--muted);font-size:13px"><span>${l}</span><b class="num" style="color:${col || 'var(--text)'}">${v}</b></div>`;
 // ---------- לשונית סיכום: כל הסיכומים במקום אחד ----------
@@ -1243,6 +1256,7 @@ function expenseForecastView(){
   <div class="card">
     <h3>🛒 משתנות - לפי התקציב <a data-tab="budget">תקציב</a></h3>
     ${Object.entries(f.B).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]).map(([c, v]) => fline(`${CATS[c]?.e || ''} ${esc(c)}`, fmt(v))).join('') || '<div class="muted">עוד לא נבנה תקציב</div>'}
+    ${f.pay ? fline('🔻 קיזוז מינוס', fmt(f.pay)) : ''}
     ${f.sav ? fline('🐷 חיסכון מתוכנן', fmt(f.sav)) : ''}
     <div style="font-size:12.5px;color:var(--muted);margin-top:8px">הכנסות צפויות באותו מחזור: <b class="num pos">${fmt(f.inSum)}</b> · <a data-tab="income" style="color:var(--accent2);cursor:pointer">פירוט</a></div>
   </div>`;
@@ -1400,7 +1414,7 @@ function expectedFixed(){
     .forEach(x => out[x.cat] = (out[x.cat] || 0) + x.amount);
   return out;
 }
-function budgetPlan(income, mode, custom, bufPct){
+function budgetPlan(income, mode, custom, bufPct, payMode, payCustom){
   const ms = historyMonths(), n = ms.length || 1;
   const avg = {};
   ms.forEach(m => byCat(inMonth(m)).forEach(([c, v]) => avg[c] = (avg[c] || 0) + v / n));
@@ -1414,11 +1428,15 @@ function budgetPlan(income, mode, custom, bufPct){
   const flexAvg = flexRaw.reduce((s, [, v]) => s + v, 0);
   // כרית לבלתי צפוי - אחוז מההכנסה, שמור מראש
   const buffer = Math.round(income * (+bufPct || 0) / 100 / 50) * 50;
-  const available = income - saving - fixedSum - buffer;
+  // קיזוז מינוס: המלצה = מה שנשאר אחרי קבועות, כרית, חיסכון ו-90% מרמת החיים הנוכחית (ההוצאות המשתנות)
+  const od = overdraftNow(), keep = Math.ceil(flexAvg * 0.9 / 50) * 50;
+  const payRec = od > 0 ? Math.max(0, Math.min(Math.floor((income - saving - fixedSum - buffer - keep) / 50) * 50, Math.ceil(od / 50) * 50)) : 0;
+  const payoff = od <= 0 || payMode === 'none' ? 0 : payMode === 'custom' ? (+payCustom || 0) : payRec;
+  const available = income - saving - fixedSum - buffer - payoff;
   const scale = flexAvg > 0 && available < flexAvg ? Math.max(available, 0) / flexAvg : 1;
   const flex = flexRaw.map(([c, v]) => [c, scale < 1 ? down(v * scale, 50) : up(v, 50), Math.round(v)]).sort((a, b) => b[1] - a[1]);
   const flexSum = flex.reduce((s, [, v]) => s + v, 0);
-  return {months: ms, income, saving, buffer, fixed, fixedSum, flex, flexSum, flexAvg, scale, left: income - saving - fixedSum - buffer - flexSum};
+  return {months: ms, income, saving, buffer, fixed, fixedSum, flex, flexSum, flexAvg, scale, od, payRec, payoff, keep, left: income - saving - fixedSum - buffer - payoff - flexSum};
 }
 function avgIncome(){
   const ms = historyMonths(); if (!ms.length) return 0;
@@ -1426,7 +1444,7 @@ function avgIncome(){
 }
 function sheetWizard(){
   const p = state.plan || {};
-  const income = state.regInc ? state.regInc.amount + recurringIncome() : (p.income || avgIncome()), mode = p.savingMode || '10', custom = p.saving || '', buf = String(p.bufPct ?? '5');
+  const income = state.regInc ? state.regInc.amount + recurringIncome() : (p.income || avgIncome()), mode = p.savingMode || '10', custom = p.saving || '', buf = String(p.bufPct ?? '5'), pay = p.payMode || 'rec';
   openSheet(`
     <h2>✨ בונה התקציב</h2>
     <div class="muted">לפי ההוצאות שלך ${historyMonths().length > 1 ? `ב-${historyMonths().length} החודשים האחרונים` : 'בחודש המלא האחרון'}</div>
@@ -1442,27 +1460,41 @@ function sheetWizard(){
     <div class="chips" style="flex-wrap:wrap">
       ${[['0', 'בלי'], ['3', '3%'], ['5', '5%'], ['8', '8%']].map(([k, l]) => `<button class="chip ${buf === k ? 'on' : ''}" data-wbuf="${k}">${l}</button>`).join('')}
     </div>
+    ${overdraftNow() > 0 ? `<div style="font-size:13px;color:var(--muted);margin:10px 0 8px">🔻 קיזוז מינוס כל חודש <span style="color:var(--dim)">(מינוס כרגע: <span class="num">${fmt(overdraftNow())}</span>)</span></div>
+    <div class="chips" style="flex-wrap:wrap">
+      ${[['none', 'בלי'], ['rec', '✨ המלצה'], ['custom', 'סכום אחר']].map(([k, l]) => `<button class="chip ${pay === k ? 'on' : ''}" data-wpay="${k}">${l}</button>`).join('')}
+    </div>
+    <div class="field" id="wPayBox" style="display:${pay === 'custom' ? 'block' : 'none'}"><input id="wPayCustom" type="number" inputmode="numeric" value="${p.payoff || ''}" placeholder="כמה לקזז מהמינוס בחודש"></div>` : ''}
     <div id="wResult"></div>`);
-  $('sheet').dataset.wmode = mode; $('sheet').dataset.wbuf = buf;
+  $('sheet').dataset.wmode = mode; $('sheet').dataset.wbuf = buf; $('sheet').dataset.wpay = pay;
   wizardCalc();
 }
 function wizardCalc(){
   const income = +$('wInc').value || 0, mode = $('sheet').dataset.wmode, custom = $('wCustom')?.value;
   const box = $('wResult');
   if (!income) { box.innerHTML = '<div class="empty">הזן הכנסה חודשית כדי לקבל הצעה</div>'; return; }
-  const r = budgetPlan(income, mode, custom, $('sheet').dataset.wbuf);
+  const r = budgetPlan(income, mode, custom, $('sheet').dataset.wbuf, $('sheet').dataset.wpay, $('wPayCustom')?.value);
   state._plan = r;
   const row = (c, v, sub) => `<div class="kv"><span>${(CATS[c] || CATS['אחר']).e} ${esc(c)}${sub ? `<div style="font-size:11.5px;color:var(--dim)">${sub}</div>` : ''}</span><b class="num">${fmt(v)}</b></div>`;
-  const warn = r.scale < 1
+  const warn = r.scale < 1 && r.payoff && r.payoff <= r.payRec
+    ? `<div class="pill" style="margin:10px 0;white-space:normal;line-height:1.5">בגלל הקיזוז, ההוצאות המשתנות יורדות בכ-${Math.round((1 - r.scale) * 100)}% מהממוצע - עדיין בגדר רמת חיים סבירה</div>`
+    : r.scale < 1
     ? `<div class="pill bad" style="margin:10px 0;white-space:normal;line-height:1.5">בהכנסה הזו לבד צריך לצמצם את ההוצאות המשתנות בכ-${Math.round((1 - r.scale) * 100)}%${oneTimeIncome(monthKey(todayStr())) || recurringIncome() ? '. בחודשים עם הכנסה נוספת (כמו המזומן) התקציב יגדל אוטומטית' : ''}</div>`
     : r.left > 0 ? `<div class="pill good" style="margin:10px 0;white-space:normal;line-height:1.5">נשארים <span class="num">${fmt(r.left)}</span> לא מוקצים - אפשר להגדיל את החיסכון</div>` : '';
   box.innerHTML = `
     <div class="stats" style="margin:6px 0 4px">
       <div class="stat"><div class="k">הכנסה</div><div class="v num pos">${fmt(income)}</div></div>
-      <div class="stat"><div class="k">חיסכון</div><div class="v num" style="color:var(--accent2)">${fmt(r.saving)}</div></div>
+      <div class="stat"><div class="k">${r.payoff ? 'חיסכון + מינוס' : 'חיסכון'}</div><div class="v num" style="color:var(--accent2)">${fmt(r.saving + r.payoff)}</div></div>
       <div class="stat"><div class="k">להוצאות</div><div class="v num">${fmt(r.fixedSum + r.flexSum + r.buffer)}</div></div>
     </div>
     ${warn}
+    ${r.od > 0 ? `<div class="card" style="margin:10px 0;padding:12px;background:var(--card2,rgba(255,255,255,.04))">
+      <div style="font-weight:700">🔻 קיזוז מינוס: <span class="num">${fmt(r.payoff)}</span> בחודש</div>
+      <div class="muted" style="margin-top:6px;line-height:1.6">${r.payRec > 0
+        ? `💡 ההמלצה: <b class="num" style="color:var(--text)">${fmt(r.payRec)}</b> בחודש - זה מה שאפשר בלי לרדת מ-90% מרמת החיים שלך היום (<span class="num">${fmt(r.keep)}</span> להוצאות משתנות). ככה המינוס (<span class="num">${fmt(r.od)}</span>) נסגר בעוד ~${Math.ceil(r.od / r.payRec)} חודשים.`
+        : `💡 בהכנסה הזו אין מקום לקיזוז בלי לפגוע ברמת החיים. בחודשים עם הכנסה נוספת - כדאי להפנות את העודף למינוס.`}
+      ${r.payoff > r.payRec && r.payRec >= 0 && r.payoff ? `<div style="color:var(--amber,#f5b041);margin-top:4px">⚠️ זה יותר מההמלצה - ההוצאות המשתנות יצטמצמו בהתאם.</div>` : ''}
+      <div style="color:var(--dim);margin-top:4px">כשהמינוס נסגר, הסכום עובר אוטומטית לחיסכון.</div></div></div>` : ''}
     ${r.fixed.length ? `<div style="font-weight:700;margin-top:12px">💳 הוצאות קבועות <span class="muted">· ${fmt(r.fixedSum)} · נמשך מהנתונים</span></div>${r.fixed.map(([c, v]) => row(c, v)).join('')}` : ''}
     ${r.buffer ? `<div style="font-weight:700;margin-top:14px">⚡ כרית ביטחון</div>${row('בלתי צפוי', r.buffer, 'לדברים שבאים משום מקום - דוח, תיקון, מתנה')}` : ''}
     ${r.flex.length ? `<div style="font-weight:700;margin-top:14px">🛒 הוצאות משתנות <span class="muted">· ${fmt(r.flexSum)}</span></div>${r.flex.map(([c, v, a]) => row(c, v, 'ממוצע עד היום: ' + fmt(a))).join('')}` : '<div class="empty">אין מספיק היסטוריה עדיין</div>'}
@@ -1683,7 +1715,7 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-exptab],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-exptab],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.tab) { goTab(d.tab); return; }
@@ -1739,6 +1771,12 @@ document.addEventListener('click', e => {
     const inc = +$('miInc').value; if (!inc) { toast('הזן סכום'); return; }
     state.monthInc[d.savemi] = {income: inc, extraTo: $('sheet').dataset.miextra};
     LS.set('monthInc', state.monthInc); closeSheet(); render(); toast('התקציב של החודש עודכן'); return;
+  }
+  if (d.wpay) {
+    $('sheet').dataset.wpay = d.wpay;
+    $('sheet').querySelectorAll('[data-wpay]').forEach(b => b.classList.toggle('on', b === el));
+    $('wPayBox').style.display = d.wpay === 'custom' ? 'block' : 'none';
+    wizardCalc(); return;
   }
   if (d.wbuf !== undefined) {
     $('sheet').dataset.wbuf = d.wbuf;
@@ -1842,7 +1880,7 @@ document.addEventListener('click', e => {
     const r = state._plan; if (!r) return;
     // שומרים את התקציב המלא (לפי ההוצאות בפועל). בכל חודש הוא מוקטן אוטומטית לפי ההכנסה של אותו חודש
     state.budgets = Object.fromEntries([...r.flex.map(([c, v, a]) => [c, Math.ceil(a / 50) * 50]), ['בלתי צפוי', r.buffer]].filter(([, v]) => v > 0));
-    state.plan = {income: r.income, savingMode: $('sheet').dataset.wmode, saving: r.saving, bufPct: $('sheet').dataset.wbuf};
+    state.plan = {income: r.income, savingMode: $('sheet').dataset.wmode, saving: r.saving, bufPct: $('sheet').dataset.wbuf, payMode: $('sheet').dataset.wpay || 'none', payoff: r.payoff};
     LS.set('budgets', state.budgets); LS.set('plan', state.plan);
     closeSheet(); render(); toast('התקציב הוגדר ✓');
   }
@@ -1851,7 +1889,7 @@ document.addEventListener('click', e => {
   if (a === 'reconnect') { closeSheet(); viewSetup(); }
   if (a === 'resetcats') { state.overrides = {}; LS.set('overrides', {}); state.merchant = {}; LS.set('merchant', {}); processData(); closeSheet(); render(); toast('הקטגוריות אופסו'); }
 });
-document.addEventListener('input', e => { if (e.target.id === 'wInc' || e.target.id === 'wCustom') wizardCalc(); if (e.target.id === 'miInc') miPreview(); });
+document.addEventListener('input', e => { if (['wInc', 'wCustom', 'wPayCustom'].includes(e.target.id)) wizardCalc(); if (e.target.id === 'miInc') miPreview(); });
 document.addEventListener('change', e => {
   if (e.target.id === 'cycleIn') { state.cycleStart = Math.min(Math.max(+e.target.value || 1, 1), 28); LS.set('cycleStart', state.cycleStart); state.month = monthKey(todayStr()); processData(); render(); toast(`החודש התקציבי מתחיל עכשיו ב-${state.cycleStart} לחודש`); }
   if (e.target.id === 'hideCC') { state.hideCardCharges = e.target.checked; LS.set('hideCardCharges', state.hideCardCharges); processData(); render(); }
