@@ -228,6 +228,8 @@ const state = {
   merchant: LS.get('merchant', {}),    // שם עסק -> category (כולל תנועות עתידיות)
   budgets: LS.get('budgets', {}),      // category -> amount
   goals: LS.get('goals', []),          // [{id,name,emoji,target,saved}]
+  cardNames: LS.get('cardNames', {}),  // מספר כרטיס -> שם (כאל, ישראכרט...)
+  expTab: 'cards',
   balance: LS.get('balance', null),     // {amount, date} - יתרת עו"ש שהוזנה
   monthInc: LS.get('monthInc', {}),    // חודש -> {income, extraTo}
   plan: LS.get('plan', null),          // {income, savingMode, saving}
@@ -257,7 +259,7 @@ const dayLabel = d => {
 };
 const dm = d => `${+d.slice(8, 10)}/${+d.slice(5, 7)}`;
 const txKey = t => [t.date, t.amount, t.description, t.account, t.id].join('|');
-const accLabel = a => a.includes('-') ? 'בנק הפועלים' : `כרטיס ••${a.slice(-4)}`;
+const accLabel = a => a.includes('-') ? 'בנק הפועלים' : (state.cardNames[a] ? `${state.cardNames[a]} ••${a.slice(-4)}` : `כרטיס ••${a.slice(-4)}`);
 function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2200); }
 
 function categorize(t){
@@ -378,7 +380,7 @@ function loansCard(list){
   const rows = Object.entries(g).sort((a, b) => b[1].sum - a[1].sum);
   const total = rows.reduce((s, [, v]) => s + v.sum, 0);
   return `<div class="card">
-    <h3>החזרי הלוואות החודש <a data-go="debts">ניהול</a></h3>
+    <h3>החזרי הלוואות החודש <a data-go="debts" data-sub="loans">ניהול</a></h3>
     <div style="display:flex;align-items:center;gap:14px;margin-bottom:6px">
       <div class="ico" style="background:#F8717122;width:48px;height:48px;font-size:22px">🏦</div>
       <div><div class="num" style="font-size:26px;font-weight:800">${fmt(total)}</div>
@@ -725,6 +727,39 @@ function viewGoals(){
 
 function monthsLeft(d){ return d.left ? +d.left : (d.remaining && d.monthly ? Math.ceil(d.remaining / d.monthly) : 0); }
 function endLabel(n){ if (!n) return ''; const d = new Date(); d.setMonth(d.getMonth() + n); return `${HEB_MONTHS[d.getMonth()]} ${d.getFullYear()}`; }
+function viewExpenses(){
+  const tabs = [['cards', '💳 כרטיסי אשראי'], ['loans', '🏦 הלוואות']];
+  return `<div class="chips" style="margin-bottom:2px">${tabs.map(([k, l]) => `<button class="chip ${state.expTab === k ? 'on' : ''}" data-exptab="${k}">${l}</button>`).join('')}</div>
+    ${state.expTab === 'loans' ? viewDebts() : viewCards()}`;
+}
+function viewCards(){
+  const raw = state.cache?.transactions || [], today = todayStr(), horizon = addDays(today, 31);
+  const cards = [...new Set(raw.filter(t => !(t.account || '').includes('-')).map(t => t.account))];
+  const per = cards.map(acc => {
+    const txs = raw.filter(t => t.account === acc);
+    const upcoming = {}; txs.filter(t => t.chargeDate > today && t.amount < 0).forEach(t => upcoming[t.chargeDate] = (upcoming[t.chargeDate] || 0) - t.amount);
+    const dates = Object.keys(upcoming).sort();
+    const next = dates.filter(d => d <= horizon), nextSum = next.reduce((s, d) => s + upcoming[d], 0);
+    const later = dates.filter(d => d > horizon).reduce((s, d) => s + upcoming[d], 0);
+    const recent = TX.filter(t => t.account === acc && t.date <= today).slice(0, 8);
+    return {acc, next, upcoming, nextSum, later, recent};
+  }).sort((a, b) => b.nextSum - a.nextSum);
+  const total = per.reduce((s, c) => s + c.nextSum, 0), totalLater = per.reduce((s, c) => s + c.later, 0);
+  return `
+  <div class="card hero">
+    <div class="k">צפי חיובי אשראי ב-30 הימים הקרובים</div>
+    <div class="big num">${fmt(total)}</div>
+    ${totalLater ? `<span class="pill">ועוד <span class="num">${fmt(totalLater)}</span> בתשלומים בהמשך</span>` : ''}
+  </div>
+  ${per.map(c => `<div class="card">
+    <h3><span data-cardname="${esc(c.acc)}" style="cursor:pointer;color:var(--text);font-size:16px;font-weight:700">💳 ${esc(accLabel(c.acc))} <span style="font-size:12px;color:var(--accent2);font-weight:500">✎</span></span></h3>
+    ${c.next.length ? c.next.map(d => `<div class="kv"><span>יורד ב-<b class="num" style="color:var(--text)">${dm(d)}</b><div style="font-size:11.5px;color:var(--dim)">${dayLabel(d)}</div></span><b class="num" style="font-size:18px">${fmt(c.upcoming[d])}</b></div>`).join('')
+      : '<div style="color:var(--muted);font-size:13.5px;padding:4px 0">אין חיוב צפוי בחודש הקרוב</div>'}
+    ${c.later ? `<div style="font-size:12.5px;color:var(--muted);margin-top:4px">ועוד <span class="num">${fmt(c.later)}</span> בתשלומים עתידיים</div>` : ''}
+    <div style="font-weight:600;font-size:13.5px;color:var(--muted);margin:14px 0 2px">עסקאות אחרונות</div>
+    ${c.recent.map(txRow).join('') || '<div class="empty" style="padding:14px">אין עסקאות</div>'}
+  </div>`).join('') || '<div class="card"><div class="empty">לא נמצאו כרטיסי אשראי בנתונים</div></div>'}`;
+}
 function viewDebts(){
   const ds = state.debts;
   const totalRem = ds.reduce((s, d) => s + (+d.remaining || 0), 0), totalMon = ds.reduce((s, d) => s + (+d.monthly || 0), 0);
@@ -971,13 +1006,13 @@ function viewSetup(){
 }
 
 // ---------- רינדור ראשי ----------
-const TABS = [['home', '🏠', 'בית'], ['tx', '📋', 'תנועות'], ['budget', '🎯', 'תקציב'], ['debts', '🏦', 'הלוואות'], ['goals', '🐷', 'יעדים']];
+const TABS = [['home', '🏠', 'בית'], ['tx', '📋', 'תנועות'], ['budget', '🎯', 'תקציב'], ['debts', '💸', 'הוצאות'], ['goals', '🐷', 'יעדים']];
 function render(){
   if (!state.cfg) return viewSetup();
   const months = monthsAvailable();
   if (!state.month) state.month = monthKey(todayStr());
-  const view = {home: viewHome, tx: viewTx, budget: viewBudget, debts: viewDebts, goals: viewGoals}[state.tab];
-  const titles = {home: 'כלכלילי', tx: 'תנועות', budget: 'תקציב', debts: 'הלוואות וחובות', goals: 'יעדי חיסכון'};
+  const view = {home: viewHome, tx: viewTx, budget: viewBudget, debts: viewExpenses, goals: viewGoals}[state.tab];
+  const titles = {home: 'כלכלילי', tx: 'תנועות', budget: 'תקציב', debts: 'הוצאות', goals: 'יעדי חיסכון'};
   const upd = state.cache?.updated ? timeAgo(state.cache.updated) : '';
   const scrollY = window.scrollY;
   $('app').innerHTML = `
@@ -1015,11 +1050,11 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-miextra],[data-savemi],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-miextra],[data-savemi],[data-exptab],[data-cardname],[data-savecardname],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.tab) { state.tab = d.tab; window.scrollTo(0, 0); render(); return; }
-  if (d.go) { state.tab = d.go; window.scrollTo(0, 0); render(); return; }
+  if (d.go) { if (d.sub) state.expTab = d.sub; state.tab = d.go; window.scrollTo(0, 0); render(); return; }
   if (d.cat) { state.tab = 'tx'; state.catFilter = d.cat; window.scrollTo(0, 0); render(); return; }
   if (d.chip !== undefined) { state.catFilter = d.chip || null; render(); return; }
   if (d.tx) { sheetTx(d.tx); return; }
@@ -1042,6 +1077,16 @@ document.addEventListener('click', e => {
   }
   if (d.deldebt) { state.debts = state.debts.filter(y => y.id !== d.deldebt); LS.set('debts', state.debts); closeSheet(); render(); return; }
 
+  if (d.exptab) { state.expTab = d.exptab; render(); return; }
+  if (d.cardname) {
+    openSheet(`<h2>שם לכרטיס ••${esc(d.cardname.slice(-4))}</h2><div class="muted">למשל: כאל, ישראכרט, ויזה עסקית</div>
+      <div class="field"><input id="cnName" value="${esc(state.cardNames[d.cardname] || '')}" placeholder="שם הכרטיס"></div>
+      <button class="btn" data-savecardname="${esc(d.cardname)}">שמירה</button>`); return;
+  }
+  if (d.savecardname) {
+    const v = $('cnName').value.trim(); if (v) state.cardNames[d.savecardname] = v; else delete state.cardNames[d.savecardname];
+    LS.set('cardNames', state.cardNames); closeSheet(); render(); return;
+  }
   if (d.miextra) { $('sheet').dataset.miextra = d.miextra; $('sheet').querySelectorAll('[data-miextra]').forEach(b => b.classList.toggle('on', b === el)); return; }
   if (d.savemi) {
     const inc = +$('miInc').value; if (!inc) { toast('הזן סכום'); return; }
