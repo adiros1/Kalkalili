@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-s';
+const APP_VERSION = '2026.12.06-t';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -562,22 +562,21 @@ function cashflow(){
   const bills = {};
   raw.filter(t => !isB(t) && t.chargeDate > today && t.chargeDate <= horizon).forEach(t => { const k = t.account + '|' + t.chargeDate; bills[k] = (bills[k] || 0) + t.amount; });
   Object.entries(bills).forEach(([k, v]) => { const [acc, d] = k.split('|'); if (v < 0) events.push({date: d, amount: v, label: 'חיוב ' + accLabel(acc), kind: 'card'}); });
-  // חיובים קבועים מהבנק (הלוואות, ביטוח, תקשורת...) שעוד לא ירדו
-  const ref = historyMonths().slice(-1)[0], cur = monthKey(today);
-  if (ref) {
-    // כבר ירד במחזור הנוכחי? (בטווח של 20 יום לפני המועד הצפוי)
-    const paid = (desc, d) => TX.some(x => x.isBank && x.description === desc && x.date > addDays(d, -20) && x.date <= today);
-    // מקבצים לפי שם - יש הלוואות שיורדות בכמה חיובים באותו יום (למשל 913 + 61)
-    const grp = {};
-    TX.filter(t => t.isBank && monthKey(t.date) === ref && t.amount < 0 && FIXED_CATS.includes(t.cat)).forEach(t => {
-      const g = grp[t.description] = grp[t.description] || {sum: 0, date: t.date, max: 0};
-      g.sum += t.amount; if (-t.amount > g.max) { g.max = -t.amount; g.date = t.date; }
+  // חיובים קבועים מהבנק (הלוואות, ביטוח, תקשורת...) שעוד לא ירדו.
+  // לפי 45 הימים האחרונים (לא לפי מחזור), כדי שלא ייעלמו כשמשנים את תחילת המחזור
+  {
+    const recent = TX.filter(t => t.isBank && t.amount < 0 && FIXED_CATS.includes(t.cat) && t.date <= today && t.date > addDays(today, -45));
+    const last = {}; recent.forEach(t => { if (!last[t.description] || t.date > last[t.description]) last[t.description] = t.date; });
+    Object.entries(last).forEach(([desc, L]) => {
+      // מקבצים חיובים של אותו שם סביב אותו יום (למשל 913 + 61)
+      const rows = recent.filter(t => t.description === desc && t.date >= addDays(L, -3) && t.date <= L);
+      const sum = rows.reduce((s, t) => s + t.amount, 0), main = rows.reduce((m, t) => -t.amount > -m.amount ? t : m, rows[0]);
+      const d = nextOccur(+main.date.slice(8, 10));
+      if (L > addDays(d, -20) || d > horizon) return; // כבר ירד בסבב הזה / רחוק מדי
+      events.push({date: d, amount: Math.round(sum * 100) / 100, label: desc, kind: 'fixed'});
     });
-    Object.entries(grp).forEach(([desc, g]) => {
-      const d = nextOccur(+g.date.slice(8, 10));
-      if (paid(desc, d) || d > horizon) return;
-      events.push({date: d, amount: Math.round(g.sum * 100) / 100, label: desc, kind: 'fixed'});
-    });
+  }
+  {
     // הכנסה צפויה
     const r = regularIncomeStatus();
     if (r && !r.received && r.date <= horizon) events.push({date: r.date, amount: r.amount, label: 'הכנסה קבועה', kind: 'income'});
