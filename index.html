@@ -927,6 +927,7 @@ function sheetSettings(){
     <div class="kv"><span>תנועות שמורות</span><span class="num">${state.cache?.transactions?.length || 0}</span></div>
     <label class="switch"><span>להסתיר חיובי כרטיסים מהבנק<div class="muted">מונע ספירה כפולה של הוצאות</div></span>
       <input type="checkbox" id="hideCC" ${state.hideCardCharges ? 'checked' : ''}></label>
+    <button class="btn" style="margin-top:10px" data-act="setbal">🏦 הזנת יתרת עו"ש${state.balance ? ` (עכשיו: ${(state.balance.amount < 0 ? '-' : '') + fmt(state.balance.amount)})` : ''}</button>
     <button class="btn ghost" style="margin-top:10px" data-act="reconnect">שינוי כתובת / מפתח</button>
     <button class="btn ghost" style="margin-top:10px" data-act="resetcats">איפוס קטגוריות ששיניתי</button>`);
 }
