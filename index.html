@@ -106,7 +106,7 @@ input{font-family:inherit}
 
 /* nav */
 nav{position:fixed;bottom:0;left:0;right:0;z-index:30;background:rgba(14,19,29,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);display:flex;padding:8px 8px calc(8px + env(safe-area-inset-bottom))}
-nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 0;font-size:11.5px;color:var(--dim);border-radius:14px}
+nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 0;font-size:10.5px;min-width:0;color:var(--dim);border-radius:14px}
 nav button .i{font-size:21px;filter:grayscale(1) opacity(.6)}
 nav button.on{color:var(--text)}
 nav button.on .i{filter:none}
@@ -169,6 +169,7 @@ const CATS = {
   'מזומן':         {e:'💵', c:'#A3E635'},
   'עמלות':         {e:'🧾', c:'#E879F9'},
   'בילויים':       {e:'🎉', c:'#F59E0B'},
+  'שכירות':        {e:'🔑', c:'#FB7185'},
   'בלתי צפוי':     {e:'⚡', c:'#FACC15'},
   'העברות':        {e:'🔁', c:'#818CF8'},
   'הכנסות':        {e:'💰', c:'#10B981'},
@@ -228,6 +229,7 @@ const state = {
   merchant: LS.get('merchant', {}),    // שם עסק -> category (כולל תנועות עתידיות)
   budgets: LS.get('budgets', {}),      // category -> amount
   goals: LS.get('goals', []),          // [{id,name,emoji,target,saved}]
+  manual: LS.get('manual', []),        // הכנסות/הוצאות ידניות (מזומן, ביטוח לאומי...)
   cardNames: LS.get('cardNames', {}),  // מספר כרטיס -> שם (כאל, ישראכרט...)
   expTab: 'cards',
   balance: LS.get('balance', null),     // {amount, date} - יתרת עו"ש שהוזנה
@@ -259,7 +261,7 @@ const dayLabel = d => {
 };
 const dm = d => `${+d.slice(8, 10)}/${+d.slice(5, 7)}`;
 const txKey = t => [t.date, t.amount, t.description, t.account, t.id].join('|');
-const accLabel = a => a.includes('-') ? 'בנק הפועלים' : (state.cardNames[a] ? `${state.cardNames[a]} ••${a.slice(-4)}` : `כרטיס ••${a.slice(-4)}`);
+const accLabel = a => a === 'cash' ? 'מזומן' : a.includes('-') ? 'בנק הפועלים' : (state.cardNames[a] ? `${state.cardNames[a]} ••${a.slice(-4)}` : `כרטיס ••${a.slice(-4)}`);
 function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2200); }
 
 function categorize(t){
@@ -284,9 +286,34 @@ function processData(){
     const inst = (t.memo || '').match(/(\d+)\s*מתוך\s*(\d+)/);
     const cat = routedLoan && !state.overrides[txKey(t)] && !state.merchant[t.description] ? 'הלוואות' : categorize(t);
     return {...t, isBank, cardCharge, cat, note: state.notes[txKey(t)] || '', installment: inst ? `${inst[1]}/${inst[2]}` : null};
-  }).filter(t => !(state.hideCardCharges && t.cardCharge))
-    .sort((a, b) => b.date.localeCompare(a.date));
+  }).filter(t => !(state.hideCardCharges && t.cardCharge));
+  // רשומות ידניות במזומן נכנסות כתנועות רגילות
+  manualOccurrences().filter(o => o.method === 'cash').forEach(o => TX.push({
+    date: o.date, amount: o.type === 'income' ? o.amount : -o.amount, description: o.desc, memo: '', category: '', account: 'cash',
+    id: o.key, isBank: false, cardCharge: false, manual: true, mid: o.id, cat: o.type === 'income' ? 'הכנסות' : (o.cat || 'אחר'),
+    note: o.recurring ? 'חוזר כל חודש' : '', installment: null}));
+  TX.sort((a, b) => b.date.localeCompare(a.date));
 }
+// כל המופעים של רשומות ידניות (רשומה חוזרת נפרסת לכל חודש)
+function manualOccurrences(){
+  const out = [], until = monthKey(addDays(todayStr(), 40));
+  state.manual.forEach(m => {
+    if (!m.recurring) { out.push({...m, key: 'm_' + m.id}); return; }
+    let mk = monthKey(m.date); const day = +m.date.slice(8, 10);
+    while (mk <= until) {
+      const [y, mo] = mk.split('-').map(Number), last = new Date(y, mo, 0).getDate();
+      out.push({...m, date: `${mk}-${pad(Math.min(day, last))}`, key: 'm_' + m.id + '_' + mk});
+      mk = nextMonth(mk);
+    }
+  });
+  return out;
+}
+// הכנסה/הוצאה ידנית "דרך הבנק" - התקבלה כבר? (תנועה בבנק בסכום דומה)
+function bankMatched(o){
+  const sign = o.type === 'income' ? 1 : -1, tol = Math.max(50, o.amount * 0.03);
+  return TX.some(t => t.isBank && Math.sign(t.amount) === sign && Math.abs(Math.abs(t.amount) - o.amount) <= tol && t.date >= addDays(o.date, -7) && t.date <= addDays(o.date, 25));
+}
+const manualIncome = mk => manualOccurrences().filter(o => o.type === 'income' && monthKey(o.date) === mk).reduce((s, o) => s + o.amount, 0);
 const monthsAvailable = () => [...new Set(TX.map(t => monthKey(t.date)))].sort();
 // ברירת מחדל: בלי חיובים עתידיים (תשלומים שעוד לא ירדו)
 const inMonth = (mk, withFuture) => TX.filter(t => monthKey(t.date) === mk && (withFuture || t.date <= todayStr()));
@@ -490,6 +517,18 @@ function nextOccur(day){
   const d = mk(y, m); if (d > t) return d;
   return m === 12 ? mk(y + 1, 1) : mk(y, m + 1);
 }
+// ההכנסה הקבועה (משכורת) - לפי ההפקדה הגדולה בחודש המלא האחרון
+function regularIncomeStatus(){
+  const ref = historyMonths().slice(-1)[0]; if (!ref) return null;
+  const incTx = TX.filter(t => t.isBank && monthKey(t.date) === ref && t.amount > 0).sort((a, b) => b.amount - a.amount)[0];
+  if (!incTx) return null;
+  const today = todayStr(), cur = monthKey(today), day = +incTx.date.slice(8, 10);
+  const thisMonth = `${cur}-${pad(Math.min(day, 28))}`;
+  const rec = TX.filter(t => t.isBank && t.amount > 0 && t.date >= addDays(thisMonth, -15) && t.date <= today &&
+    (t.description === incTx.description || Math.abs(t.amount - incTx.amount) <= incTx.amount * 0.2)).sort((a, b) => b.amount - a.amount)[0];
+  const amount = state.monthInc[cur]?.income ?? state.plan?.income ?? incTx.amount;
+  return rec ? {received: true, date: rec.date, amount: rec.amount, desc: rec.description} : {received: false, date: nextOccur(day), amount, desc: incTx.description};
+}
 function cashflow(){
   const raw = state.cache?.transactions || [], today = todayStr(), horizon = addDays(today, 30);
   const isB = t => (t.account || '').includes('-');
@@ -517,13 +556,12 @@ function cashflow(){
       events.push({date: d, amount: Math.round(g.sum * 100) / 100, label: desc, kind: 'fixed'});
     });
     // הכנסה צפויה
-    const incTx = TX.filter(t => t.isBank && monthKey(t.date) === ref && t.amount > 0).sort((a, b) => b.amount - a.amount)[0];
-    const expInc = state.monthInc[cur]?.income || state.plan?.income || sumInc(inMonth(ref));
-    const got = TX.filter(t => t.isBank && t.amount > 0 && monthKey(t.date) === cur).reduce((s, t) => s + t.amount, 0);
-    if (incTx && expInc && got < expInc * 0.5) {
-      const d = nextOccur(+incTx.date.slice(8, 10)); if (d <= horizon) events.push({date: d, amount: expInc - got, label: 'הכנסה צפויה', kind: 'income'});
-    }
+    const r = regularIncomeStatus();
+    if (r && !r.received && r.date <= horizon) events.push({date: r.date, amount: r.amount, label: 'הכנסה קבועה', kind: 'income'});
   }
+  // הכנסות/הוצאות ידניות שאמורות לעבור דרך הבנק (למשל ביטוח לאומי)
+  manualOccurrences().filter(o => o.method === 'bank' && o.date <= horizon && o.date >= addDays(today, -20) && !bankMatched(o)).forEach(o =>
+    events.push({date: o.date > today ? o.date : addDays(today, 1), amount: o.type === 'income' ? o.amount : -o.amount, label: o.desc, kind: o.type === 'income' ? 'income' : 'fixed'}));
   events.sort((a, b) => a.date.localeCompare(b.date) || b.amount - a.amount);
   let bal = now ?? 0, min = {bal: bal, date: today};
   events.forEach(e => { bal += e.amount; e.bal = bal; if (bal < min.bal) min = {bal, date: e.date}; });
@@ -583,17 +621,21 @@ function planSaving(inc){
   return Math.round(inc * (+p.savingMode) / 100 / 50) * 50;
 }
 const planBuffer = inc => Math.round(inc * (+(state.plan?.bufPct ?? 0)) / 100 / 50) * 50;
+// הכנסה צפויה בחודש = הכנסה קבועה (או מה שעודכן לחודש) + הכנסות נוספות שהוזנו
+const regIncome = mk => state.monthInc[mk]?.income ?? state.plan?.income ?? 0;
+const effIncome = mk => regIncome(mk) + manualIncome(mk);
 function monthSaving(mk){
   const p = state.plan; if (!p) return 0;
-  const mi = state.monthInc[mk];
-  if (!mi || mi.income === p.income) return planSaving(p.income);
-  if (mi.income > p.income && mi.extraTo !== 'budget') return planSaving(p.income) + (mi.income - p.income);
-  return planSaving(mi.income);
+  const inc = effIncome(mk), extraTo = state.monthInc[mk]?.extraTo;
+  if (inc === p.income) return planSaving(p.income);
+  if (inc > p.income && extraTo !== 'budget') return planSaving(p.income) + (inc - p.income);
+  return planSaving(inc);
 }
 // התקציב של חודש מסוים - מותאם להכנסה הצפויה באותו חודש
 function monthBudgets(mk){
-  const p = state.plan, mi = state.monthInc[mk];
-  if (!p || !mi || mi.income === p.income) return state.budgets;
+  const p = state.plan; if (!p) return state.budgets;
+  const mi = {income: effIncome(mk), extraTo: state.monthInc[mk]?.extraTo};
+  if (mi.income === p.income) return state.budgets;
   if (mi.income > p.income && mi.extraTo !== 'budget') return state.budgets; // התוספת הולכת לחיסכון
   const fixedSum = Object.values(expectedFixed()).reduce((a, b) => a + b, 0);
   const avail = inc => inc - planSaving(inc) - fixedSum - planBuffer(inc);
@@ -664,7 +706,7 @@ function viewBudget(){
       <div class="bar" style="height:8px;margin-top:14px"><div style="width:${Math.min(totalS / totalB * 100, 100)}%;background:${totalS > totalB ? 'var(--red)' : 'linear-gradient(90deg,var(--accent),var(--accent2))'}"></div></div>`
     : `<div style="font-size:18px;font-weight:700;margin:6px 0">עוד לא הגדרת תקציב</div><div style="color:var(--muted);font-size:13.5px">האפליקציה תבנה תקציב לפי ההכנסות וההוצאות שלך</div>`}
     ${state.plan ? `<div style="margin-top:12px;font-size:13px;color:var(--muted);display:flex;justify-content:space-between;align-items:center">
-      <span>💰 הכנסה צפויה ב${HEB_MONTHS[+state.month.slice(5) - 1]}: <b class="num" style="color:var(--text)">${fmt(mi?.income || state.plan.income)}</b>${mi && mi.income !== state.plan.income ? ` <span style="color:${mi.income > state.plan.income ? 'var(--green)' : 'var(--red)'}">(${mi.income > state.plan.income ? '+' : '-'}${fmt(mi.income - state.plan.income)})</span>` : ''}</span>
+      <span>💰 הכנסה צפויה ב${HEB_MONTHS[+state.month.slice(5) - 1]}: <b class="num" style="color:var(--text)">${fmt(effIncome(state.month))}</b>${effIncome(state.month) !== state.plan.income ? ` <span style="color:${effIncome(state.month) > state.plan.income ? 'var(--green)' : 'var(--red)'}">(${effIncome(state.month) > state.plan.income ? '+' : '-'}${fmt(effIncome(state.month) - state.plan.income)})</span>` : ''}</span>
       <a data-act="monthinc" style="color:var(--accent2);cursor:pointer">שינוי</a></div>
       <div style="margin-top:6px;font-size:13px;color:var(--muted)">🐷 חיסכון מתוכנן: <b class="num" style="color:var(--green)">${fmt(monthSaving(state.month))}</b></div>` : ''}
     <button class="btn" style="margin-top:16px" data-act="wizard">✨ ${totalB ? 'בנה תקציב מחדש' : 'בנה לי תקציב'}</button>
@@ -728,9 +770,9 @@ function viewGoals(){
 function monthsLeft(d){ return d.left ? +d.left : (d.remaining && d.monthly ? Math.ceil(d.remaining / d.monthly) : 0); }
 function endLabel(n){ if (!n) return ''; const d = new Date(); d.setMonth(d.getMonth() + n); return `${HEB_MONTHS[d.getMonth()]} ${d.getFullYear()}`; }
 function viewExpenses(){
-  const tabs = [['cards', '💳 כרטיסי אשראי'], ['loans', '🏦 הלוואות']];
+  const tabs = [['cards', '💳 כרטיסי אשראי'], ['loans', '🏦 הלוואות'], ['cash', '💵 מזומן וידני']];
   return `<div class="chips" style="margin-bottom:2px">${tabs.map(([k, l]) => `<button class="chip ${state.expTab === k ? 'on' : ''}" data-exptab="${k}">${l}</button>`).join('')}</div>
-    ${state.expTab === 'loans' ? viewDebts() : viewCards()}`;
+    ${state.expTab === 'loans' ? viewDebts() : state.expTab === 'cash' ? viewManualExp() : viewCards()}`;
 }
 function viewCards(){
   const raw = state.cache?.transactions || [], today = todayStr(), horizon = addDays(today, 31);
@@ -759,6 +801,99 @@ function viewCards(){
     <div style="font-weight:600;font-size:13.5px;color:var(--muted);margin:14px 0 2px">עסקאות אחרונות</div>
     ${c.recent.map(txRow).join('') || '<div class="empty" style="padding:14px">אין עסקאות</div>'}
   </div>`).join('') || '<div class="card"><div class="empty">לא נמצאו כרטיסי אשראי בנתונים</div></div>'}`;
+}
+function methodBadge(o){ return o.method === 'cash' ? '💵 מזומן' : '🏦 דרך הבנק'; }
+function manualRow(o){
+  const status = o.method === 'bank' ? (bankMatched(o) ? '<span style="color:var(--green)">התקבל ✓</span>' : `צפוי ב-${dm(o.date)}`) : (o.date > todayStr() ? `ב-${dm(o.date)} · עתידי` : dm(o.date));
+  const c = o.type === 'income' ? CATS['הכנסות'] : (CATS[o.cat] || CATS['אחר']);
+  return `<div class="tx" data-manual="${o.id}">
+    <div class="ico" style="background:${c.c}22">${c.e}</div>
+    <div class="grow"><div class="d">${esc(o.desc)}${o.recurring ? '<span class="tag">חוזר</span>' : ''}</div>
+      <div class="m">${methodBadge(o)} · ${status}${o.type === 'expense' ? ' · ' + esc(o.cat || 'אחר') : ''}</div></div>
+    <div class="a num ${o.type === 'income' ? 'in' : ''}">${o.type === 'income' ? '+' : ''}${fmt(o.amount)}</div></div>`;
+}
+function cashBox(){
+  const cash = TX.filter(t => t.account === 'cash' && t.date <= todayStr());
+  const inn = cash.filter(t => t.amount > 0).reduce((s, t) => s + t.amount, 0), out = cash.filter(t => t.amount < 0).reduce((s, t) => s - t.amount, 0);
+  return {inn, out, bal: inn - out};
+}
+function viewIncome(){
+  const mk = monthKey(todayStr()), r = regularIncomeStatus();
+  const occ = manualOccurrences().filter(o => o.type === 'income' && monthKey(o.date) === mk);
+  const bankIn = TX.filter(t => t.isBank && t.amount > 0 && monthKey(t.date) === mk);
+  const total = (r ? r.amount : 0) + occ.reduce((s, o) => s + o.amount, 0);
+  const cb = cashBox();
+  return `
+  <div class="card hero">
+    <div class="k">הכנסות צפויות ב${HEB_MONTHS[+mk.slice(5) - 1]}</div>
+    <div class="big num pos">${fmt(total)}</div>
+    <span class="pill">קבועה <span class="num">${fmt(r ? r.amount : 0)}</span> · נוספות <span class="num">${fmt(total - (r ? r.amount : 0))}</span></span>
+  </div>
+  <div class="card">
+    <h3>💼 הכנסה קבועה <a data-act="monthinc">שינוי סכום</a></h3>
+    ${r ? `<div class="kv" style="border:0"><span>${esc(r.desc)}<div style="font-size:12px;color:${r.received ? 'var(--green)' : 'var(--muted)'}">${r.received ? 'נכנסה ב-' + dm(r.date) + ' ✓' : 'צפויה בסביבות ' + dm(r.date)}</div></span><b class="num pos" style="font-size:20px">${fmt(r.amount)}</b></div>`
+      : '<div class="empty" style="padding:14px">עוד אין מספיק נתונים לזהות הכנסה קבועה</div>'}
+  </div>
+  <div class="card">
+    <h3>➕ הכנסות נוספות החודש</h3>
+    ${occ.map(manualRow).join('') || '<div style="color:var(--muted);font-size:13.5px;padding:4px 0 8px">ביטוח לאומי, עבודה מהצד, מזומן... כל מה שלא קבוע</div>'}
+    <button class="btn" style="margin-top:10px" data-addmanual="income">+ הכנסה נוספת</button>
+  </div>
+  <div class="card">
+    <h3>💵 קופת מזומן</h3>
+    <div class="stats" style="margin-top:0">
+      <div class="stat"><div class="k">נכנס</div><div class="v num pos">${fmt(cb.inn)}</div></div>
+      <div class="stat"><div class="k">יצא</div><div class="v num neg">${fmt(cb.out)}</div></div>
+      <div class="stat"><div class="k">אמור להיות</div><div class="v num">${cb.bal < 0 ? '-' : ''}${fmt(cb.bal)}</div></div>
+    </div>
+    <button class="btn ghost" style="margin-top:12px" data-addmanual="expense">+ הוצאה במזומן</button>
+  </div>
+  ${bankIn.length ? `<div class="card"><h3>🏦 נכנס לבנק החודש</h3>${bankIn.map(txRow).join('')}</div>` : ''}`;
+}
+function viewManualExp(){
+  const mk = monthKey(todayStr());
+  const occ = manualOccurrences().filter(o => o.type === 'expense' && monthKey(o.date) === mk);
+  const sum = occ.reduce((s, o) => s + o.amount, 0);
+  return `
+  <div class="card hero">
+    <div class="k">הוצאות מחוץ לבנק ולאשראי ב${HEB_MONTHS[+mk.slice(5) - 1]}</div>
+    <div class="big num">${fmt(sum)}</div>
+    <span class="pill">שכירות במזומן, חובות, תשלומים ידניים</span>
+  </div>
+  <div class="card">
+    <h3>הוצאות ידניות</h3>
+    ${occ.map(manualRow).join('') || '<div class="empty" style="padding:14px">עוד לא הוספת הוצאות ידניות</div>'}
+    <button class="btn" style="margin-top:10px" data-addmanual="expense">+ הוצאה ידנית</button>
+  </div>`;
+}
+function sheetManual(type, id){
+  const m = state.manual.find(x => x.id === id) || {type, desc: '', amount: '', date: todayStr(), method: 'cash', cat: type === 'expense' ? 'אחר' : '', recurring: false};
+  const isInc = m.type === 'income';
+  openSheet(`
+    <h2>${id ? 'עריכה' : isInc ? '💰 הכנסה נוספת' : '💵 הוצאה ידנית'}</h2>
+    <div class="field"><label>תיאור</label><input id="mDesc" value="${esc(m.desc)}" placeholder="${isInc ? 'למשל: ביטוח לאומי' : 'למשל: שכירות'}"></div>
+    <div style="display:flex;gap:10px">
+      <div class="field" style="flex:1"><label>סכום (₪)</label><input id="mAmt" type="number" inputmode="decimal" value="${m.amount}"></div>
+      <div class="field" style="flex:1"><label>תאריך</label><input id="mDate" type="date" value="${m.date}"></div>
+    </div>
+    <div style="font-size:13px;color:var(--muted);margin-bottom:8px">${isInc ? 'איך זה נכנס?' : 'איך משלמים?'}</div>
+    <div class="chips">
+      <button class="chip ${m.method === 'cash' ? 'on' : ''}" data-mmethod="cash">💵 מזומן</button>
+      <button class="chip ${m.method === 'bank' ? 'on' : ''}" data-mmethod="bank">🏦 ${isInc ? 'ייכנס לבנק' : 'יירד מהבנק'}</button>
+    </div>
+    <div class="muted" id="mHint" style="margin-top:6px;line-height:1.5"></div>
+    ${isInc ? '' : `<div style="margin-top:12px;font-weight:700">קטגוריה</div><div class="catgrid">${EXPENSE_CATS.map(c => `<button class="${m.cat === c ? 'on' : ''}" data-setcat="${esc(c)}"><b>${CATS[c].e}</b>${esc(c)}</button>`).join('')}</div>`}
+    <label class="switch"><span>חוזר כל חודש<div class="muted">${isInc ? 'למשל קצבה קבועה' : 'למשל שכירות'}</div></span><input type="checkbox" id="mRec" ${m.recurring ? 'checked' : ''}></label>
+    <div class="row2"><button class="btn" data-savemanual="${id || ''}" data-mtype="${m.type}">שמירה</button>
+    ${id ? `<button class="btn ghost" data-delmanual="${id}" style="width:40%">מחיקה</button>` : ''}</div>`);
+  $('sheet').dataset.mmethod = m.method;
+  manualHint();
+}
+function manualHint(){
+  const h = $('mHint'); if (!h) return;
+  const bank = $('sheet').dataset.mmethod === 'bank', inc = $('sheet').querySelector('[data-savemanual]').dataset.mtype === 'income';
+  h.textContent = bank ? (inc ? 'יופיע בתזרים העו"ש כהכנסה צפויה, וכשייכנס לבנק יסומן "התקבל ✓" (בלי לספור פעמיים)' : 'יופיע בתזרים העו"ש כחיוב צפוי')
+    : (inc ? 'נכנס לקופת המזומן - לא משפיע על יתרת הבנק' : 'יוצא מקופת המזומן - נספר בהוצאות ובתקציב');
 }
 function viewDebts(){
   const ds = state.debts;
@@ -798,7 +933,7 @@ function viewDebts(){
 
 // ---------- בונה תקציב ----------
 // קטגוריות קבועות - לא מקצצים בהן (הלוואות, ביטוח, מנויים...)
-const FIXED_CATS = ['הלוואות', 'ביטוח', 'תקשורת', 'מנויים', 'עמלות'];
+const FIXED_CATS = ['שכירות', 'הלוואות', 'ביטוח', 'תקשורת', 'מנויים', 'עמלות'];
 // חודש "מלא" = חודש שכל החשבונות כבר היו מחוברים מתחילתו (לא חודש חלקי מתחילת הסנכרון)
 function coverageStart(){
   const first = {};
@@ -815,8 +950,12 @@ function historyMonths(){
 }
 // הוצאות קבועות צפויות - לפי החודש המלא האחרון (הלוואות, ביטוח, מנויים...)
 function expectedFixed(){
-  const m = historyMonths().slice(-1)[0]; if (!m) return {};
-  return Object.fromEntries(byCat(inMonth(m)).filter(([c]) => FIXED_CATS.includes(c)));
+  const m = historyMonths().slice(-1)[0];
+  const out = m ? Object.fromEntries(byCat(inMonth(m)).filter(([c]) => FIXED_CATS.includes(c))) : {};
+  // הוצאות ידניות חוזרות (למשל שכירות במזומן) שעוד לא היו בחודש הייחוס
+  state.manual.filter(x => x.type === 'expense' && x.recurring && FIXED_CATS.includes(x.cat) && (!m || monthKey(x.date) > m))
+    .forEach(x => out[x.cat] = (out[x.cat] || 0) + x.amount);
+  return out;
 }
 function budgetPlan(income, mode, custom, bufPct){
   const ms = historyMonths(), n = ms.length || 1;
@@ -1006,13 +1145,13 @@ function viewSetup(){
 }
 
 // ---------- רינדור ראשי ----------
-const TABS = [['home', '🏠', 'בית'], ['tx', '📋', 'תנועות'], ['budget', '🎯', 'תקציב'], ['debts', '💸', 'הוצאות'], ['goals', '🐷', 'יעדים']];
+const TABS = [['home', '🏠', 'בית'], ['tx', '📋', 'תנועות'], ['budget', '🎯', 'תקציב'], ['income', '💰', 'הכנסות'], ['debts', '💸', 'הוצאות'], ['goals', '🐷', 'יעדים']];
 function render(){
   if (!state.cfg) return viewSetup();
   const months = monthsAvailable();
   if (!state.month) state.month = monthKey(todayStr());
-  const view = {home: viewHome, tx: viewTx, budget: viewBudget, debts: viewExpenses, goals: viewGoals}[state.tab];
-  const titles = {home: 'כלכלילי', tx: 'תנועות', budget: 'תקציב', debts: 'הוצאות', goals: 'יעדי חיסכון'};
+  const view = {home: viewHome, tx: viewTx, budget: viewBudget, debts: viewExpenses, income: viewIncome, goals: viewGoals}[state.tab];
+  const titles = {home: 'כלכלילי', tx: 'תנועות', budget: 'תקציב', debts: 'הוצאות', income: 'הכנסות', goals: 'יעדי חיסכון'};
   const upd = state.cache?.updated ? timeAgo(state.cache.updated) : '';
   const scrollY = window.scrollY;
   $('app').innerHTML = `
@@ -1023,7 +1162,7 @@ function render(){
         <button class="iconbtn" data-act="settings">⚙️</button>
       </div>
     </div>
-    ${!['goals', 'debts'].includes(state.tab) ? `<div class="month">
+    ${!['goals', 'debts', 'income'].includes(state.tab) ? `<div class="month">
       <button data-act="mprev" ${months.length && state.month <= months[0] ? 'disabled' : ''}>›</button>
       <div class="lbl">${monthLabel(state.month)}</div>
       <button data-act="mnext" ${months.length && state.month >= months[months.length - 1] ? 'disabled' : ''}>‹</button>
@@ -1050,14 +1189,14 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-miextra],[data-savemi],[data-exptab],[data-cardname],[data-savecardname],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-miextra],[data-savemi],[data-exptab],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.tab) { state.tab = d.tab; window.scrollTo(0, 0); render(); return; }
   if (d.go) { if (d.sub) state.expTab = d.sub; state.tab = d.go; window.scrollTo(0, 0); render(); return; }
   if (d.cat) { state.tab = 'tx'; state.catFilter = d.cat; window.scrollTo(0, 0); render(); return; }
   if (d.chip !== undefined) { state.catFilter = d.chip || null; render(); return; }
-  if (d.tx) { sheetTx(d.tx); return; }
+  if (d.tx) { const t = TX.find(x => txKey(x) === d.tx); if (t?.manual) { const m = state.manual.find(x => x.id === t.mid); if (m) { sheetManual(m.type, m.id); return; } } sheetTx(d.tx); return; }
   if (d.budget) { pickedCat = null; sheetBudget(d.budget); return; }
   if (d.goal) { sheetGoal(d.goal); return; }
   if (d.debt) { sheetDebt(d.debt); return; }
@@ -1078,6 +1217,18 @@ document.addEventListener('click', e => {
   if (d.deldebt) { state.debts = state.debts.filter(y => y.id !== d.deldebt); LS.set('debts', state.debts); closeSheet(); render(); return; }
 
   if (d.exptab) { state.expTab = d.exptab; render(); return; }
+  if (d.addmanual) { sheetManual(d.addmanual); return; }
+  if (d.manual) { const m = state.manual.find(x => x.id === d.manual); if (m) sheetManual(m.type, m.id); return; }
+  if (d.mmethod) { $('sheet').dataset.mmethod = d.mmethod; $('sheet').querySelectorAll('[data-mmethod]').forEach(b => b.classList.toggle('on', b === el)); manualHint(); return; }
+  if (d.savemanual !== undefined) {
+    const desc = $('mDesc').value.trim(), amount = Math.abs(+$('mAmt').value), date = $('mDate').value || todayStr();
+    if (!desc || !amount) { toast('צריך תיאור וסכום'); return; }
+    const type = d.mtype, cat = type === 'expense' ? ($('sheet').querySelector('.catgrid button.on')?.dataset.setcat || 'אחר') : '';
+    const x = {id: d.savemanual || 'x' + Date.now(), type, desc, amount, date, method: $('sheet').dataset.mmethod, cat, recurring: $('mRec').checked};
+    const i = state.manual.findIndex(y => y.id === x.id); if (i >= 0) state.manual[i] = x; else state.manual.push(x);
+    LS.set('manual', state.manual); processData(); closeSheet(); render(); toast('נשמר'); return;
+  }
+  if (d.delmanual) { state.manual = state.manual.filter(y => y.id !== d.delmanual); LS.set('manual', state.manual); processData(); closeSheet(); render(); return; }
   if (d.cardname) {
     openSheet(`<h2>שם לכרטיס ••${esc(d.cardname.slice(-4))}</h2><div class="muted">למשל: כאל, ישראכרט, ויזה עסקית</div>
       <div class="field"><input id="cnName" value="${esc(state.cardNames[d.cardname] || '')}" placeholder="שם הכרטיס"></div>
