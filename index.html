@@ -228,6 +228,7 @@ const state = {
   merchant: LS.get('merchant', {}),    // שם עסק -> category (כולל תנועות עתידיות)
   budgets: LS.get('budgets', {}),      // category -> amount
   goals: LS.get('goals', []),          // [{id,name,emoji,target,saved}]
+  monthInc: LS.get('monthInc', {}),    // חודש -> {income, extraTo}
   plan: LS.get('plan', null),          // {income, savingMode, saving}
   debts: LS.get('debts', []),          // [{id,name,lender,monthly,remaining,original,left}]
   hideCardCharges: LS.get('hideCardCharges', true),
@@ -401,7 +402,13 @@ function viewHome(){
   const future = TX.filter(t => t.date > todayStr() && t.amount < 0);
   const futureSum = sumExp(future);
 
+  const askInc = state.plan && mk === monthKey(todayStr()) && !state.monthInc[mk];
   return `
+  ${askInc ? `<div class="card" style="border:1px solid #7C5CFF55">
+    <div style="font-weight:700;font-size:15.5px">📅 חודש חדש - ${monthLabel(mk)}</div>
+    <div style="color:var(--muted);font-size:13.5px;margin:4px 0 12px">צפויה החודש הכנסה רגילה של <span class="num">${fmt(state.plan.income)}</span>, או שמשהו שונה?</div>
+    <div class="row2" style="margin:0"><button class="btn" data-act="incnormal">כרגיל ✓</button><button class="btn ghost" data-act="monthinc">שונה החודש</button></div>
+  </div>` : ''}
   <div class="card hero">
     <div class="k">הוצאות ב${HEB_MONTHS[+mk.slice(5) - 1]}</div>
     <div class="big num">${fmt(exp)}</div>
@@ -471,6 +478,54 @@ function viewTx(){
     : '<div class="empty">לא נמצאו תנועות</div>'}`;
 }
 
+// ---------- הכנסה משתנה לפי חודש ----------
+function planSaving(inc){
+  const p = state.plan; if (!p) return 0;
+  if (p.savingMode === 'none') return 0;
+  if (p.savingMode === 'custom') return p.saving || 0;
+  return Math.round(inc * (+p.savingMode) / 100 / 50) * 50;
+}
+const planBuffer = inc => Math.round(inc * (+(state.plan?.bufPct ?? 0)) / 100 / 50) * 50;
+function monthSaving(mk){
+  const p = state.plan; if (!p) return 0;
+  const mi = state.monthInc[mk];
+  if (!mi || mi.income === p.income) return planSaving(p.income);
+  if (mi.income > p.income && mi.extraTo !== 'budget') return planSaving(p.income) + (mi.income - p.income);
+  return planSaving(mi.income);
+}
+// התקציב של חודש מסוים - מותאם להכנסה הצפויה באותו חודש
+function monthBudgets(mk){
+  const p = state.plan, mi = state.monthInc[mk];
+  if (!p || !mi || mi.income === p.income) return state.budgets;
+  if (mi.income > p.income && mi.extraTo !== 'budget') return state.budgets; // התוספת הולכת לחיסכון
+  const fixedSum = Object.values(expectedFixed()).reduce((a, b) => a + b, 0);
+  const avail = inc => inc - planSaving(inc) - fixedSum - planBuffer(inc);
+  const base = avail(p.income); if (base <= 0) return state.budgets;
+  const f = Math.max(avail(mi.income), 0) / base;
+  return Object.fromEntries(Object.entries(state.budgets).map(([c, v]) => [c, c === 'בלתי צפוי' ? planBuffer(mi.income) : Math.round(v * f / 50) * 50]));
+}
+function sheetMonthInc(){
+  const mk = monthKey(todayStr()) === state.month ? state.month : state.month;
+  const p = state.plan, mi = state.monthInc[mk] || {};
+  openSheet(`
+    <h2>💰 הכנסה צפויה ב${monthLabel(mk)}</h2>
+    <div class="muted">ההכנסה הרגילה שלך: <span class="num">${fmt(p.income)}</span></div>
+    <div class="field"><label>כמה צפוי להיכנס החודש? (₪)</label><input id="miInc" type="number" inputmode="numeric" value="${mi.income || p.income}"></div>
+    <div id="miExtra" style="display:${(mi.income || p.income) > p.income ? 'block' : 'none'}">
+      <div style="font-size:13px;color:var(--muted);margin-bottom:8px">מה לעשות עם הכסף הנוסף?</div>
+      <div class="chips"><button class="chip ${mi.extraTo !== 'budget' ? 'on' : ''}" data-miextra="saving">🐷 להוסיף לחיסכון</button><button class="chip ${mi.extraTo === 'budget' ? 'on' : ''}" data-miextra="budget">🛒 להגדיל את התקציב</button></div>
+    </div>
+    <div id="miNote" class="muted" style="margin-top:10px"></div>
+    <button class="btn" style="margin-top:14px" data-savemi="${mk}">שמירה</button>`);
+  $('sheet').dataset.miextra = mi.extraTo || 'saving';
+  miPreview();
+}
+function miPreview(){
+  const inc = +$('miInc').value || 0, p = state.plan, diff = inc - p.income;
+  $('miExtra').style.display = diff > 0 ? 'block' : 'none';
+  $('miNote').textContent = diff < 0 ? `התקציב של ההוצאות המשתנות יקטן בהתאם (${fmt(-diff)} פחות מהרגיל)` : diff === 0 ? 'חודש רגיל - בלי שינוי בתקציב' : '';
+}
+
 // פירוט ספקים בתוך קטגוריה קבועה (למשל תקשורת: יס, בזק, פרטנר)
 function fixedBreakdown(cat){
   const ref = historyMonths().slice(-1)[0];
@@ -490,15 +545,16 @@ function fixedBreakdown(cat){
 }
 function viewBudget(){
   const list = inMonth(state.month), spent = Object.fromEntries(byCat(list));
+  const B = monthBudgets(state.month), mi = state.monthInc[state.month];
   // קבועות: לא מגדירים - נמשכות מהנתונים
   const exp = expectedFixed();
   const fixedCats = FIXED_CATS.filter(c => exp[c] || spent[c]);
   const fixedExp = fixedCats.reduce((s, c) => s + Math.max(exp[c] || 0, spent[c] || 0), 0);
   const fixedPaid = fixedCats.reduce((s, c) => s + (spent[c] || 0), 0);
   // משתנות: לפי התקציב
-  const cats = EXPENSE_CATS.filter(c => !FIXED_CATS.includes(c) && (state.budgets[c] || spent[c]));
-  const totalB = cats.reduce((s, c) => s + (state.budgets[c] || 0), 0);
-  const totalS = cats.filter(c => state.budgets[c]).reduce((s, c) => s + (spent[c] || 0), 0);
+  const cats = EXPENSE_CATS.filter(c => !FIXED_CATS.includes(c) && (B[c] || spent[c]));
+  const totalB = cats.reduce((s, c) => s + (B[c] || 0), 0);
+  const totalS = cats.filter(c => B[c]).reduce((s, c) => s + (spent[c] || 0), 0);
   const isCur = state.month === monthKey(todayStr());
   const now = new Date(), dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const daysLeft = isCur ? dim - now.getDate() + 1 : 0;
@@ -510,7 +566,10 @@ function viewBudget(){
       ${isCur && totalB > totalS ? `<div style="margin-top:12px;font-size:13px;color:var(--muted)">כ-<b class="num" style="color:var(--text)">${fmt((totalB - totalS) / daysLeft)}</b> ליום ב-${daysLeft} הימים שנשארו</div>` : ''}
       <div class="bar" style="height:8px;margin-top:14px"><div style="width:${Math.min(totalS / totalB * 100, 100)}%;background:${totalS > totalB ? 'var(--red)' : 'linear-gradient(90deg,var(--accent),var(--accent2))'}"></div></div>`
     : `<div style="font-size:18px;font-weight:700;margin:6px 0">עוד לא הגדרת תקציב</div><div style="color:var(--muted);font-size:13.5px">האפליקציה תבנה תקציב לפי ההכנסות וההוצאות שלך</div>`}
-    ${state.plan?.saving ? `<div style="margin-top:12px;font-size:13px;color:var(--muted)">🐷 יעד חיסכון חודשי: <b class="num" style="color:var(--green)">${fmt(state.plan.saving)}</b></div>` : ''}
+    ${state.plan ? `<div style="margin-top:12px;font-size:13px;color:var(--muted);display:flex;justify-content:space-between;align-items:center">
+      <span>💰 הכנסה צפויה ב${HEB_MONTHS[+state.month.slice(5) - 1]}: <b class="num" style="color:var(--text)">${fmt(mi?.income || state.plan.income)}</b>${mi && mi.income !== state.plan.income ? ` <span style="color:${mi.income > state.plan.income ? 'var(--green)' : 'var(--red)'}">(${mi.income > state.plan.income ? '+' : '-'}${fmt(mi.income - state.plan.income)})</span>` : ''}</span>
+      <a data-act="monthinc" style="color:var(--accent2);cursor:pointer">שינוי</a></div>
+      <div style="margin-top:6px;font-size:13px;color:var(--muted)">🐷 חיסכון מתוכנן: <b class="num" style="color:var(--green)">${fmt(monthSaving(state.month))}</b></div>` : ''}
     <button class="btn" style="margin-top:16px" data-act="wizard">✨ ${totalB ? 'בנה תקציב מחדש' : 'בנה לי תקציב'}</button>
   </div>
   ${fixedCats.length ? `<div class="card">
@@ -530,7 +589,7 @@ function viewBudget(){
   <div class="card">
     <h3>הוצאות משתנות</h3>
     ${cats.map(c => {
-      const b = state.budgets[c] || 0, s = spent[c] || 0, p = b ? s / b : 0;
+      const b = B[c] || 0, s = spent[c] || 0, p = b ? s / b : 0;
       const col = !b ? CATS[c].c : p > 1 ? 'var(--red)' : p > .8 ? 'var(--amber)' : 'var(--green)';
       return `<div class="brow" data-budget="${esc(c)}" style="cursor:pointer">
         <div class="line1"><div class="ico" style="background:${CATS[c].c}22">${CATS[c].e}</div>
@@ -860,7 +919,7 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-miextra],[data-savemi],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.tab) { state.tab = d.tab; window.scrollTo(0, 0); render(); return; }
@@ -887,6 +946,12 @@ document.addEventListener('click', e => {
   }
   if (d.deldebt) { state.debts = state.debts.filter(y => y.id !== d.deldebt); LS.set('debts', state.debts); closeSheet(); render(); return; }
 
+  if (d.miextra) { $('sheet').dataset.miextra = d.miextra; $('sheet').querySelectorAll('[data-miextra]').forEach(b => b.classList.toggle('on', b === el)); return; }
+  if (d.savemi) {
+    const inc = +$('miInc').value; if (!inc) { toast('הזן סכום'); return; }
+    state.monthInc[d.savemi] = {income: inc, extraTo: $('sheet').dataset.miextra};
+    LS.set('monthInc', state.monthInc); closeSheet(); render(); toast('התקציב של החודש עודכן'); return;
+  }
   if (d.wbuf !== undefined) {
     $('sheet').dataset.wbuf = d.wbuf;
     $('sheet').querySelectorAll('[data-wbuf]').forEach(b => b.classList.toggle('on', b === el));
@@ -945,6 +1010,8 @@ document.addEventListener('click', e => {
   if (a === 'refresh') refresh();
   if (a === 'settings') sheetSettings();
   if (a === 'wizard') sheetWizard();
+  if (a === 'monthinc') { if (!state.plan) { toast('קודם בונים תקציב בלשונית תקציב'); return; } sheetMonthInc(); }
+  if (a === 'incnormal') { state.monthInc[state.month] = {income: state.plan.income, extraTo: 'saving'}; LS.set('monthInc', state.monthInc); render(); toast('מעולה - חודש רגיל'); }
   if (a === 'applyplan') {
     const r = state._plan; if (!r) return;
     state.budgets = Object.fromEntries([...r.flex, ['בלתי צפוי', r.buffer]].map(([c, v]) => [c, v]).filter(([, v]) => v > 0));
@@ -957,7 +1024,7 @@ document.addEventListener('click', e => {
   if (a === 'reconnect') { closeSheet(); viewSetup(); }
   if (a === 'resetcats') { state.overrides = {}; LS.set('overrides', {}); state.merchant = {}; LS.set('merchant', {}); processData(); closeSheet(); render(); toast('הקטגוריות אופסו'); }
 });
-document.addEventListener('input', e => { if (e.target.id === 'wInc' || e.target.id === 'wCustom') wizardCalc(); });
+document.addEventListener('input', e => { if (e.target.id === 'wInc' || e.target.id === 'wCustom') wizardCalc(); if (e.target.id === 'miInc') miPreview(); });
 document.addEventListener('change', e => {
   if (e.target.id === 'hideCC') { state.hideCardCharges = e.target.checked; LS.set('hideCardCharges', state.hideCardCharges); processData(); render(); }
 });
