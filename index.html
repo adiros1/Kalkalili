@@ -503,11 +503,16 @@ function cashflow(){
   if (ref) {
     // כבר ירד במחזור הנוכחי? (בטווח של 20 יום לפני המועד הצפוי)
     const paid = (desc, d) => TX.some(x => x.isBank && x.description === desc && x.date > addDays(d, -20) && x.date <= today);
-    const done = new Set();
+    // מקבצים לפי שם - יש הלוואות שיורדות בכמה חיובים באותו יום (למשל 913 + 61)
+    const grp = {};
     TX.filter(t => t.isBank && monthKey(t.date) === ref && t.amount < 0 && FIXED_CATS.includes(t.cat)).forEach(t => {
-      const d = nextOccur(+t.date.slice(8, 10));
-      if (done.has(t.description + d) || paid(t.description, d) || d > horizon) return;
-      done.add(t.description + d); events.push({date: d, amount: t.amount, label: t.description, kind: 'fixed'});
+      const g = grp[t.description] = grp[t.description] || {sum: 0, date: t.date, max: 0};
+      g.sum += t.amount; if (-t.amount > g.max) { g.max = -t.amount; g.date = t.date; }
+    });
+    Object.entries(grp).forEach(([desc, g]) => {
+      const d = nextOccur(+g.date.slice(8, 10));
+      if (paid(desc, d) || d > horizon) return;
+      events.push({date: d, amount: Math.round(g.sum * 100) / 100, label: desc, kind: 'fixed'});
     });
     // הכנסה צפויה
     const incTx = TX.filter(t => t.isBank && monthKey(t.date) === ref && t.amount > 0).sort((a, b) => b.amount - a.amount)[0];
