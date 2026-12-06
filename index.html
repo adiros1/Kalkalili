@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-r';
+const APP_VERSION = '2026.12.06-s';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1119,12 +1119,22 @@ function endLabel(n){ if (!n) return ''; const d = new Date(); d.setMonth(d.getM
 function viewExpenses(){
   const tabs = [['fixed', '🔒 קבועות'], ['cards', '💳 כרטיסי אשראי'], ['loans', '🏦 הלוואות'], ['cash', '💵 מזומן וידני'], ['forecast', '🔮 המחזור הבא']];
   return `<div class="chips" style="margin-bottom:2px">${tabs.map(([k, l]) => `<button class="chip ${state.expTab === k ? 'on' : ''}" data-exptab="${k}">${l}</button>`).join('')}</div>
+    ${state.expTab !== 'forecast' ? cycleChips() : ''}
     ${state.expTab === 'fixed' ? viewFixedExp() : state.expTab === 'loans' ? viewDebts() : state.expTab === 'cash' ? viewManualExp() : state.expTab === 'forecast' ? expenseForecastView() : viewCards()}`;
 }
 // הוצאות קבועות: כל ספק/חיוב קבוע, מתי יורד, האם כבר ירד במחזור הזה ואיך משולם
-function viewFixedExp(){
-  const today = todayStr(), now = monthKey(today), isNext = state.fixedCyc === 'next';
-  // מציגים מחזור אחד בלבד: הנוכחי, או הבא (ואז המחזור הנוכחי משמש כבסיס לתחזית)
+// בחירת מחזור משותפת לכל חלונות ההוצאות
+const expIsNext = () => state.expCyc === 'next';
+const expCycMk = () => expIsNext() ? nextMonth(monthKey(todayStr())) : monthKey(todayStr());
+function cycleChips(){
+  const now = monthKey(todayStr()), n = expIsNext();
+  return `<div class="chips" style="margin:8px 0 2px">
+    <button class="chip ${n ? '' : 'on'}" data-expcyc="cur">המחזור הנוכחי · <span dir="ltr">${cycleRange(now)}</span></button>
+    <button class="chip ${n ? 'on' : ''}" data-expcyc="next">המחזור הבא · <span dir="ltr">${cycleRange(nextMonth(now))}</span></button></div>`;
+}
+// חיובים קבועים של מחזור אחד: מה ירד, מה צפוי ומתי (המחזור הקודם משמש כבסיס לתחזית)
+function fixedCycleItems(catsList){
+  const today = todayStr(), now = monthKey(today), isNext = expIsNext();
   const cur = isNext ? nextMonth(now) : now, ref = isNext ? now : historyMonths().filter(m => m !== now).slice(-1)[0];
   const items = {};
   const add = (t, isCur) => {
@@ -1133,10 +1143,10 @@ function viewFixedExp(){
     if (isCur) { if (t.date <= today) { x.paid -= t.amount; x.date = t.date; } else { x.next = t.date; x.ref = Math.max(x.ref, -t.amount); } }
     else { x.ref -= t.amount; x.refDate = t.date; }
   };
-  if (ref) inMonth(ref).filter(t => FIXED_CATS.includes(t.cat) && t.amount < 0).forEach(t => add(t, false));
-  inMonth(cur, true).filter(t => FIXED_CATS.includes(t.cat) && t.amount < 0).forEach(t => add(t, true));
+  if (ref) inMonth(ref).filter(t => catsList.includes(t.cat) && t.amount < 0).forEach(t => add(t, false));
+  inMonth(cur, true).filter(t => catsList.includes(t.cat) && t.amount < 0).forEach(t => add(t, true));
   // הוצאות ידניות קבועות (למשל שכירות במזומן) - תמיד מופיעות, עם המועד הקרוב
-  state.manual.filter(m => m.type === 'expense' && m.recurring && FIXED_CATS.includes(m.cat)).forEach(m => {
+  state.manual.filter(m => m.type === 'expense' && m.recurring && catsList.includes(m.cat)).forEach(m => {
     const k = m.cat + '|' + m.desc.trim(); if (items[k]) return;
     const nx = manualOccurrences().filter(o => o.id === m.id && monthKey(o.date) === cur)[0];
     if (!nx) return; // לא חל במחזור הזה
@@ -1149,14 +1159,15 @@ function viewFixedExp(){
     if (when && monthKey(when) !== cur) when = '';
     return {...x, exp, done, when: when || ''};
   }).filter(x => x.exp >= 1).sort((a, b) => a.when.localeCompare(b.when));
-  const total = list.reduce((s, x) => s + x.exp, 0), paid = list.reduce((s, x) => s + Math.min(x.paid, x.exp), 0);
+  return {cur, list, total: list.reduce((s, x) => s + x.exp, 0), paid: list.reduce((s, x) => s + Math.min(x.paid, x.exp), 0)};
+}
+const fixedRow = x => `<div class="kv"><span>${esc(x.desc)}<div style="font-size:11.5px;color:var(--dim)">${x.date ? 'ירד ב-' + dm(x.date) : x.when ? 'צפוי ב-' + dm(x.when) : ''} · ${esc(x.how)}</div></span>
+      <span style="text-align:left"><b class="num">${fmt(x.exp)}</b><div style="font-size:11.5px;color:${x.done ? 'var(--green)' : 'var(--amber)'}">${x.done ? 'שולם ✓' : x.paid > 0 ? 'ירד ' + fmt(x.paid) + ' עד עכשיו' : 'ממתין'}</div></span></div>`;
+function viewFixedExp(){
+  const isNext = expIsNext(), {cur, list, total, paid} = fixedCycleItems(FIXED_CATS);
   const byC = {}; list.forEach(x => (byC[x.cat] = byC[x.cat] || []).push(x));
   const cats = Object.entries(byC).sort((a, b) => b[1].reduce((s, x) => s + x.exp, 0) - a[1].reduce((s, x) => s + x.exp, 0));
   return `
-  <div class="chips" style="margin:8px 0 2px">
-    <button class="chip ${isNext ? '' : 'on'}" data-fixedcyc="cur">המחזור הנוכחי · <span dir="ltr">${cycleRange(now)}</span></button>
-    <button class="chip ${isNext ? 'on' : ''}" data-fixedcyc="next">המחזור הבא · <span dir="ltr">${cycleRange(nextMonth(now))}</span></button>
-  </div>
   <div class="card hero">
     <div class="k">הוצאות קבועות · <span dir="ltr">${cycleRange(cur)}</span></div>
     <div class="big num">${fmt(total)}</div>
@@ -1169,36 +1180,41 @@ function viewFixedExp(){
   </div>
   ${cats.map(([c, xs]) => `<div class="card">
     <h3>${CATS[c]?.e || ''} ${esc(c)} <span style="color:var(--text)" class="num">${fmt(xs.reduce((s, x) => s + x.exp, 0))}</span></h3>
-    ${xs.map(x => `<div class="kv"><span>${esc(x.desc)}<div style="font-size:11.5px;color:var(--dim)">${x.date ? 'ירד ב-' + dm(x.date) : x.when ? 'צפוי ב-' + dm(x.when) : ''} · ${esc(x.how)}</div></span>
-      <span style="text-align:left"><b class="num">${fmt(x.exp)}</b><div style="font-size:11.5px;color:${x.done ? 'var(--green)' : 'var(--amber)'}">${x.done ? 'שולם ✓' : x.paid > 0 ? 'ירד ' + fmt(x.paid) + ' עד עכשיו' : 'ממתין'}</div></span></div>`).join('')}
+    ${xs.map(fixedRow).join('')}
   </div>`).join('') || '<div class="card"><div class="empty">עוד לא זוהו הוצאות קבועות</div></div>'}
   <div class="muted" style="text-align:center;margin:4px 0 12px">קבועות = שכירות, הלוואות, ביטוח, תקשורת, מנויים ועמלות. ${isNext ? 'התחזית לפי מה שירד במחזור הנוכחי.' : 'נמשך מהמחזור הקודם ומהמחזור הנוכחי.'}</div>`;
 }
 function viewCards(){
-  const raw = state.cache?.transactions || [], today = todayStr(), horizon = addDays(today, 31);
+  const raw = state.cache?.transactions || [], today = todayStr(), mk = expCycMk();
+  const a = cycleStartDate(mk), b = addDays(cycleStartDate(nextMonth(mk)), -1);
+  const cdate = t => t.chargeDate || t.date;
   const cards = [...new Set(raw.filter(t => !(t.account || '').includes('-')).map(t => t.account))];
   const per = cards.map(acc => {
-    const txs = raw.filter(t => t.account === acc);
-    const upcoming = {}; txs.filter(t => t.chargeDate > today && t.amount < 0).forEach(t => upcoming[t.chargeDate] = (upcoming[t.chargeDate] || 0) - t.amount);
-    const dates = Object.keys(upcoming).sort();
-    const next = dates.filter(d => d <= horizon), nextSum = next.reduce((s, d) => s + upcoming[d], 0);
-    const later = dates.filter(d => d > horizon).reduce((s, d) => s + upcoming[d], 0);
-    const recent = TX.filter(t => t.account === acc && t.date <= today).slice(0, 8);
+    const txs = raw.filter(t => t.account === acc && t.amount < 0);
+    const upcoming = {}; txs.filter(t => cdate(t) >= a && cdate(t) <= b).forEach(t => upcoming[cdate(t)] = (upcoming[cdate(t)] || 0) - t.amount);
+    const next = Object.keys(upcoming).sort(), nextSum = next.reduce((s, d) => s + upcoming[d], 0);
+    const later = txs.filter(t => cdate(t) > b).reduce((s, t) => s - t.amount, 0);
+    // העסקאות שמרכיבות את החיובים של המחזור הזה
+    const recent = TX.filter(t => t.account === acc && t.amount < 0 && cdate(t) >= a && cdate(t) <= b).slice(0, 10);
     return {acc, next, upcoming, nextSum, later, recent};
   }).sort((a, b) => b.nextSum - a.nextSum);
   const total = per.reduce((s, c) => s + c.nextSum, 0), totalLater = per.reduce((s, c) => s + c.later, 0);
+  const charged = per.reduce((s, c) => s + c.next.filter(d => d <= today).reduce((x, d) => x + c.upcoming[d], 0), 0);
   return `
   <div class="card hero">
-    <div class="k">צפי חיובי אשראי ב-30 הימים הקרובים</div>
+    <div class="k">חיובי אשראי במחזור · <span dir="ltr">${cycleRange(mk)}</span></div>
     <div class="big num">${fmt(total)}</div>
-    ${totalLater ? `<span class="pill">ועוד <span class="num">${fmt(totalLater)}</span> בתשלומים בהמשך</span>` : ''}
+    ${totalLater ? `<span class="pill">ועוד <span class="num">${fmt(totalLater)}</span> בתשלומים במחזורים הבאים</span>` : ''}
+    ${!expIsNext() ? `<div class="stats" style="grid-template-columns:1fr 1fr">
+      <div class="stat"><div class="k">כבר ירד</div><div class="v num" style="color:var(--green)">${fmt(charged)}</div></div>
+      <div class="stat"><div class="k">עוד צפוי לרדת</div><div class="v num neg">${fmt(total - charged)}</div></div></div>` : `<div style="font-size:12.5px;color:var(--muted);margin-top:10px">עד עכשיו - קניות שימשיכו להצטבר עד סגירת החיוב</div>`}
   </div>
   ${per.map(c => `<div class="card">
     <h3><span data-cardname="${esc(c.acc)}" style="cursor:pointer;color:var(--text);font-size:16px;font-weight:700">💳 ${esc(accLabel(c.acc))} <span style="font-size:12px;color:var(--accent2);font-weight:500">✎</span></span></h3>
-    ${c.next.length ? c.next.map(d => `<div class="kv"><span>יורד ב-<b class="num" style="color:var(--text)">${dm(d)}</b><div style="font-size:11.5px;color:var(--dim)">${dayLabel(d)}</div></span><b class="num" style="font-size:18px">${fmt(c.upcoming[d])}</b></div>`).join('')
-      : '<div style="color:var(--muted);font-size:13.5px;padding:4px 0">אין חיוב צפוי בחודש הקרוב</div>'}
-    ${c.later ? `<div style="font-size:12.5px;color:var(--muted);margin-top:4px">ועוד <span class="num">${fmt(c.later)}</span> בתשלומים עתידיים</div>` : ''}
-    <div style="font-weight:600;font-size:13.5px;color:var(--muted);margin:14px 0 2px">עסקאות אחרונות</div>
+    ${c.next.length ? c.next.map(d => `<div class="kv"><span>${d <= today ? 'ירד ב-' : 'יורד ב-'}<b class="num" style="color:var(--text)">${dm(d)}</b><div style="font-size:11.5px;color:var(--dim)">${dayLabel(d)}</div></span><span style="text-align:left"><b class="num" style="font-size:18px">${fmt(c.upcoming[d])}</b><div style="font-size:11.5px;color:${d <= today ? 'var(--green)' : 'var(--amber)'}">${d <= today ? 'ירד ✓' : 'צפוי'}</div></span></div>`).join('')
+      : '<div style="color:var(--muted);font-size:13.5px;padding:4px 0">אין חיוב במחזור הזה</div>'}
+    ${c.later ? `<div style="font-size:12.5px;color:var(--muted);margin-top:4px">ועוד <span class="num">${fmt(c.later)}</span> בתשלומים במחזורים הבאים</div>` : ''}
+    <div style="font-weight:600;font-size:13.5px;color:var(--muted);margin:14px 0 2px">העסקאות בחיוב הזה</div>
     ${c.recent.map(txRow).join('') || '<div class="empty" style="padding:14px">אין עסקאות</div>'}
   </div>`).join('') || '<div class="card"><div class="empty">לא נמצאו כרטיסי אשראי בנתונים</div></div>'}`;
 }
@@ -1425,7 +1441,13 @@ function viewManualExp(){
     const next = occ.filter(o => o.id === m.id && o.date >= today).sort((x, y) => x.date.localeCompare(y.date))[0];
     return {...m, date: next ? next.date : m.date};
   }).sort((x, y) => x.date.localeCompare(y.date));
+  const sel = expCycMk(), selOcc = occ.filter(o => monthKey(o.date) === sel).sort((x, y) => x.date.localeCompare(y.date));
   return `
+  <div class="card">
+    <h3>במחזור · <span dir="ltr">${cycleRange(sel)}</span> <span style="color:var(--text)" class="num">${fmt(sumOf(sel))}</span></h3>
+    ${selOcc.map(o => `<div class="kv"><span>${esc(o.desc)}<div style="font-size:11.5px;color:var(--dim)">${o.date <= today ? 'שולם ב-' : 'צפוי ב-'}${dm(o.date)} · ${o.method === 'cash' ? 'מזומן' : 'ידני'}${o.recurring ? ' · חוזר' : ''}</div></span>
+      <span style="text-align:left"><b class="num">${fmt(o.amount)}</b><div style="font-size:11.5px;color:${o.date <= today ? 'var(--green)' : 'var(--amber)'}">${o.date <= today ? 'שולם ✓' : 'ממתין'}</div></span></div>`).join('') || '<div class="empty" style="padding:14px">אין הוצאות ידניות במחזור הזה</div>'}
+  </div>
   <div class="card hero">
     <div class="k">הוצאות מחוץ לבנק ולאשראי</div>
     <div class="stats" style="grid-template-columns:1fr 1fr">
@@ -1499,10 +1521,11 @@ function viewDebts(){
     }).join('') || '<div class="empty">עוד לא הוספת הלוואות.<br>כאן אפשר לרשום גם חובות שלא מחוברים לאפליקציה.</div>'}
     <button class="btn" style="margin-top:12px" data-debt="__new">+ הלוואה / חוב</button>
   </div>
-  ${Object.keys(det).length ? `<div class="card"><h3>החזרים שזוהו בתנועות · ${monthLabel(lastMk)}</h3>
-    ${Object.entries(det).sort((a, b) => a[1].date.localeCompare(b[1].date)).map(([k, v]) => `<div class="kv"><span>${esc(k)}<div style="font-size:12px;color:var(--dim)">חויב ב-<span class="num">${dm(v.date)}</span> · בכל ${+v.date.slice(8, 10)} לחודש</div></span><b class="num">${fmt(v.sum)}</b></div>`).join('')}
-    <div class="kv" style="border-top:2px solid var(--line);font-size:16px"><b>סה"כ החזרים</b><b class="num" style="color:var(--red)">${fmt(detTotal)}</b></div>
-    <div style="font-size:12px;color:var(--muted);margin-top:8px">החיובים האלה כבר נספרים בהוצאות. הרשימה למעלה היא למעקב אחרי היתרות.</div></div>` : ''}`;
+  ${(() => { const L = fixedCycleItems(['הלוואות']); return L.list.length ? `<div class="card"><h3>החזרים במחזור · <span dir="ltr">${cycleRange(L.cur)}</span></h3>
+    ${L.list.map(fixedRow).join('')}
+    <div class="kv" style="border-top:2px solid var(--line);font-size:16px"><b>סה"כ החזרים</b><b class="num" style="color:var(--red)">${fmt(L.total)}</b></div>
+    ${!expIsNext() ? `<div style="font-size:12.5px;color:var(--muted);margin-top:6px">ירד <span class="num">${fmt(L.paid)}</span> · נשאר <span class="num">${fmt(Math.max(L.total - L.paid, 0))}</span></div>` : ''}
+    <div style="font-size:12px;color:var(--muted);margin-top:8px">החיובים האלה כבר נספרים בהוצאות. הרשימה למעלה היא למעקב אחרי היתרות.</div></div>` : ''; })()}`;
 }
 
 // ---------- בונה תקציב ----------
@@ -1837,7 +1860,7 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-exptab],[data-fixedcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.tab) { goTab(d.tab); return; }
@@ -1868,7 +1891,7 @@ document.addEventListener('click', e => {
   if (d.catdetail) { sheetCatDetail(d.catdetail); return; }
   if (d.merchant) { sheetMerchant(d.merchant); return; }
   if (d.exptab) { state.expTab = d.exptab; render(); return; }
-  if (d.fixedcyc) { state.fixedCyc = d.fixedcyc; render(); return; }
+  if (d.expcyc) { state.expCyc = d.expcyc; render(); return; }
   if (d.addmanual) { sheetManual(d.addmanual); return; }
   if (d.manual) { const m = state.manual.find(x => x.id === d.manual); if (m) sheetManual(m.type, m.id); return; }
   if (d.mmethod) { $('sheet').dataset.mmethod = d.mmethod; $('sheet').querySelectorAll('[data-mmethod]').forEach(b => b.classList.toggle('on', b === el)); manualHint(); return; }
