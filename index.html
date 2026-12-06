@@ -441,7 +441,7 @@ function viewHome(){
     <div style="color:var(--muted);font-size:13.5px;margin:4px 0 12px">צפויה החודש הכנסה רגילה של <span class="num">${fmt(state.regInc?.amount ?? state.plan.income)}</span>, או שמשהו שונה?</div>
     <div class="row2" style="margin:0"><button class="btn" data-act="incnormal">כרגיל ✓</button><button class="btn ghost" data-act="monthinc">שונה החודש</button></div>
   </div>` : ''}
-  ${mk === monthKey(todayStr()) ? balanceCard() + milestonesCard() + limitsCard() : ''}
+  ${mk === monthKey(todayStr()) ? balanceCard() + coachCard() + milestonesCard() + limitsCard() : ''}
   <div class="card hero">
     <div class="k">הוצאות שעשית ב${HEB_MONTHS[+mk.slice(5) - 1]}${mk === monthKey(todayStr()) ? ' עד היום' : ''}</div>
     <div class="big num">${fmt(exp)}</div>
@@ -581,6 +581,145 @@ function cashflow(){
   return {now, events, end: bal, min, inSum, outSum, horizon};
 }
 const sfmt = n => (n < 0 ? '-' : '') + fmt(n);
+// ---------- המאמן הפיננסי ----------
+// הרעיון: בלי אשמה - מזהים איפה נופלים ומציעים צעד אחד לתיקון
+function insights(){
+  const out = [], today = todayStr(), cur = monthKey(today), cf = cashflow();
+  const ref = historyMonths().slice(-1)[0], refList = ref ? inMonth(ref) : [];
+  const refCat = Object.fromEntries(byCat(refList));
+  const fixed = expectedFixed(), fixedSum = Object.values(fixed).reduce((a, b) => a + b, 0);
+  const regInc = regIncome(cur), totalInc = effIncome(cur);
+  const now = new Date(), dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), dayN = now.getDate();
+
+  // 1. הוצאות קבועות מול הכנסה קבועה
+  if (regInc && fixedSum > regInc * 0.85) out.push({lvl: 'bad', icon: '⚖️', title: 'ההוצאות הקבועות אוכלות את ההכנסה הקבועה',
+    text: `הקבועות (${fmt(fixedSum)}) הן ${Math.round(fixedSum / regInc * 100)}% מההכנסה הקבועה (${fmt(regInc)}). כל השאר תלוי בהכנסות מהצד.`,
+    tip: totalInc > regInc ? `החודש ההכנסה הנוספת סוגרת את הפער. כשהיא נכנסת - שים בצד לפחות ${fmt(Math.max(fixedSum - regInc, 0) + 500)} לחודש שבו לא תהיה.` : 'שווה לבדוק איזו הוצאה קבועה אפשר להוריד: מנוי, חבילת תקשורת, או מחזור הלוואה.'});
+
+  // 2. מינוס ועלות ריבית
+  if (cf.now !== null && cf.min.bal < 0) {
+    let bal = cf.now, prevD = today, cost = 0;
+    [...cf.events, {date: cf.horizon, amount: 0}].forEach(e => {
+      const days = Math.max((new Date(e.date) - new Date(prevD)) / 864e5, 0);
+      if (bal < 0) cost += -bal * 0.12 / 365 * days;
+      bal += e.amount; prevD = e.date;
+    });
+    out.push({lvl: 'bad', icon: '🔻', title: 'החשבון צפוי להיות במינוס',
+      text: `הנקודה הנמוכה: ${sfmt(cf.min.bal)} ב-${dm(cf.min.date)}. ריבית מינוס עולה בערך ${fmt(cost)} בחודש הקרוב (הערכה לפי ~12% בשנה).`,
+      tip: 'כל שקל שמכניסים לחשבון לפני ה-10 חוסך ריבית. אם יש מזומן בצד - הפקדה שלו לבנק לפני מועד החיוב היא הצעד הכי משתלם.'});
+  }
+
+  // 3. חיוב כרטיס לפני שההכנסה נכנסת
+  const r = regularIncomeStatus();
+  if (r && !r.received) {
+    const before = cf.events.filter(e => e.kind === 'card' && e.date < r.date && e.date >= addDays(r.date, -10));
+    if (before.length) out.push({lvl: 'warn', icon: '📆', title: 'הכרטיס יורד לפני שהכסף נכנס',
+      text: `${before.map(e => e.label + ' ב-' + dm(e.date)).join(', ')} - וההכנסה נכנסת רק ב-${dm(r.date)}.`,
+      tip: `אפשר לבקש מחברת האשראי להעביר את מועד החיוב ל-${Math.min(+r.date.slice(8, 10) + 2, 28)} לחודש. שיחה אחת - והחיוב יורד אחרי שהכסף כבר בחשבון.`});
+  }
+
+  // 4. קצב תקציב לפי קטגוריה
+  const B = monthBudgets(cur), spent = Object.fromEntries(byCat(inMonth(cur)));
+  Object.entries(B).forEach(([c, b]) => {
+    const sp = spent[c] || 0; if (!b || sp < 150) return;
+    const pace = sp / (b * dayN / dim);
+    if (sp > b) {
+      const spare = Object.entries(B).map(([k, v]) => [k, v - (spent[k] || 0)]).filter(([k, v]) => k !== c && v > sp - b).sort((x, y) => y[1] - x[1])[0];
+      out.push({lvl: 'warn', icon: CATS[c]?.e || '•', title: `${c}: חרגת מהתקציב`, text: `הוצאת ${fmt(sp)} מתוך ${fmt(b)} - חריגה של ${fmt(sp - b)}.`,
+        tip: spare ? `לא נורא - אפשר לאזן מ"${spare[0]}", שנשארו בה ${fmt(spare[1])}. ככה החודש עדיין נסגר בתקציב.` : 'מהיום ועד סוף החודש - רק הכרחי בקטגוריה הזו, וזה נסגר.'});
+    } else if (pace > 1.3 && dayN < dim - 3) out.push({lvl: 'warn', icon: CATS[c]?.e || '•', title: `${c}: קצב מהיר מהתקציב`,
+      text: `הוצאת ${Math.round(sp / b * 100)}% מהתקציב ב-${Math.round(dayN / dim * 100)}% מהחודש.`,
+      tip: `כדי לסיים בתקציב: עד ${fmt((b - sp) / (dim - dayN))} ליום עד סוף החודש.`});
+  });
+
+  // 5. הלוואות מול הכנסה
+  const loans = fixed['הלוואות'] || 0;
+  if (loans && totalInc && loans / totalInc > 0.25) out.push({lvl: 'warn', icon: '🏦', title: 'החזרי ההלוואות כבדים',
+    text: `${fmt(loans)} בחודש - ${Math.round(loans / totalInc * 100)}% מההכנסות.`,
+    tip: 'שווה לבקש מהבנק הצעה לאיחוד או מחזור הלוואות. לפני שחותמים - להשוות את העלות הכוללת, לא רק את ההחזר החודשי.'});
+
+  // 6. אוכל בחוץ ומשלוחים
+  const eatOut = refCat['אוכל בחוץ'] || 0, orders = refList.filter(t => t.cat === 'אוכל בחוץ' && t.amount < 0).length;
+  if (eatOut > 500 || orders >= 8) out.push({lvl: 'tip', icon: '🍔', title: 'אוכל בחוץ ומשלוחים',
+    text: `ב${HEB_MONTHS[+ref.slice(5) - 1]}: ${orders} הזמנות, ${fmt(eatOut)} בסך הכל.`,
+    tip: `החלפה של 2 משלוחים בשבוע בבישול בבית חוסכת בערך ${fmt(eatOut / Math.max(orders, 1) * 8)} בחודש.`});
+
+  // 7. מנויים
+  const subs = {}; refList.filter(t => t.cat === 'מנויים' && t.amount < 0).forEach(t => subs[t.description] = (subs[t.description] || 0) - t.amount);
+  const subSum = Object.values(subs).reduce((a, b) => a + b, 0);
+  if (Object.keys(subs).length >= 2) out.push({lvl: 'tip', icon: '📱', title: `${Object.keys(subs).length} מנויים - ${fmt(subSum)} בחודש`,
+    text: Object.keys(subs).join(' · '), tip: `זה ${fmt(subSum * 12)} בשנה. מנוי שלא השתמשת בו החודש - שווה לבטל, תמיד אפשר לחזור.`});
+
+  // 8. משיכות מזומן שלא רואים לאן הלכו
+  const cashOut = refCat['מזומן'] || 0;
+  if (cashOut > 1000) out.push({lvl: 'tip', icon: '💵', title: 'מזומן "נעלם"', text: `משכת ${fmt(cashOut)} ב${HEB_MONTHS[+ref.slice(5) - 1]}, ולא רואים על מה הוא הלך.`,
+    tip: 'הוצאות מזומן גדולות (מעל 100 ש"ח) - לרשום ב"הוצאה ידנית". ככה רואים את התמונה המלאה.'});
+
+  // 9. קניות קטנות אונליין
+  const smalls = refList.filter(t => /aliexpress|temu|shein|amazon/i.test(t.description) && t.amount < 0);
+  if (smalls.length >= 5) out.push({lvl: 'tip', icon: '🛍️', title: `${smalls.length} קניות אונליין קטנות`, text: `ביחד ${fmt(-smalls.reduce((s, t) => s + t.amount, 0))} - קטן כל אחת, מצטבר ביחד.`,
+    tip: 'טריק פשוט: להשאיר בעגלה 48 שעות לפני שקונים. חצי מהדברים כבר לא נראים נחוצים.'});
+
+  // 10. ניצול מסגרות כרטיסים
+  cardsList().forEach(a => { const lim = state.limits.cards?.[a]; if (!lim) return; const u = cardUnbilled(a) / lim;
+    if (u > 0.7) out.push({lvl: u > 0.9 ? 'bad' : 'warn', icon: '💳', title: `${accLabel(a)}: ${Math.round(u * 100)}% מהמסגרת`, text: 'ניצול גבוה של המסגרת מכביד על החודשים הבאים.',
+      tip: 'כדאי לעבור החודש לכרטיס אחר או לדביט, עד שהחיוב הבא יורד.'}); });
+
+  // 11. תשלומים עתידיים
+  const futureInst = (state.cache?.transactions || []).filter(t => !(t.account || '').includes('-') && t.amount < 0 && t.date > addDays(today, 31)).reduce((s, t) => s - t.amount, 0);
+  if (futureInst > 1500) out.push({lvl: 'tip', icon: '🧾', title: 'תשלומים שכבר מחכים בהמשך', text: `${fmt(futureInst)} בתשלומים עתידיים שכבר מתוכננים לרדת.`,
+    tip: 'עד שהם יורדים - עדיף לא לפתוח עסקאות חדשות בתשלומים.'});
+
+  // 12. עמלות
+  if ((refCat['עמלות'] || 0) > 15) out.push({lvl: 'tip', icon: '🧾', title: `עמלות בנק: ${fmt(refCat['עמלות'])} בחודש`, text: 'עמלות הן כסף שהולך לאיבוד.',
+    tip: 'אפשר לבקש מהבנק מסלול עמלות מוזל או "סל בסיסי" - לרוב מסכימים בשיחה אחת.'});
+
+  // 13. חיסכון
+  if (state.plan && !monthSaving(cur)) out.push({lvl: 'tip', icon: '🐷', title: 'עוד אין חיסכון חודשי', text: 'גם סכום קטן קבוע בונה כרית ביטחון.',
+    tip: 'להתחיל מ-200 ש"ח בחודש, ביום שההכנסה נכנסת. כשזה אוטומטי - לא מרגישים.'});
+
+  // 14. חיזוק חיובי
+  const prevSame = sumExp(inMonth(prevMonth(cur)).filter(t => +t.date.slice(8, 10) <= dayN)), curExp = sumExp(inMonth(cur));
+  if (prevSame && curExp < prevSame * 0.9 && dayN >= 5) out.push({lvl: 'good', icon: '🎉', title: 'מוציא פחות מהחודש שעבר', text: `${fmt(prevSame - curExp)} פחות מאותה נקודה בחודש הקודם.`, tip: 'ממשיכים ככה - וההפרש הזה יכול ללכת ישר לחיסכון.'});
+
+  const order = {bad: 0, warn: 1, tip: 2, good: 3};
+  return out.sort((a, b) => order[a.lvl] - order[b.lvl]);
+}
+function healthScore(list){
+  let sc = 100; list.forEach(i => sc -= i.lvl === 'bad' ? 20 : i.lvl === 'warn' ? 10 : i.lvl === 'tip' ? 3 : -5);
+  sc = Math.max(0, Math.min(100, sc));
+  const [label, col] = sc >= 80 ? ['מצוין', 'var(--green)'] : sc >= 60 ? ['בכיוון הנכון', '#A3E635'] : sc >= 40 ? ['יש מה לשפר', 'var(--amber)'] : ['דורש טיפול', 'var(--red)'];
+  return {sc, label, col};
+}
+const LVL = {bad: ['#FF6B7A', 'דחוף'], warn: ['#FBBF24', 'שים לב'], tip: ['#3DA5FF', 'טיפ'], good: ['#34D399', 'כל הכבוד']};
+function insightRow(i, full){
+  return `<div style="padding:12px 0;border-top:1px solid var(--line)">
+    <div style="display:flex;gap:10px;align-items:flex-start">
+      <div class="ico" style="background:${LVL[i.lvl][0]}22;width:36px;height:36px;font-size:17px">${i.icon}</div>
+      <div class="grow">
+        <div style="font-weight:700;font-size:14.5px">${esc(i.title)} <span style="font-size:10.5px;color:${LVL[i.lvl][0]};font-weight:600">· ${LVL[i.lvl][1]}</span></div>
+        <div style="font-size:13px;color:var(--muted);margin-top:2px;line-height:1.5">${esc(i.text)}</div>
+        ${full || i.lvl !== 'tip' ? `<div style="font-size:13px;margin-top:6px;line-height:1.5;background:rgba(124,92,255,.1);padding:8px 10px;border-radius:10px">💡 ${esc(i.tip)}</div>` : ''}
+      </div></div></div>`;
+}
+function coachCard(){
+  const list = insights(), h = healthScore(list);
+  const C = 2 * Math.PI * 26;
+  return `<div class="card">
+    <h3>🧭 המאמן הפיננסי ${list.length > 3 ? `<a data-act="coach">עוד ${list.length - 3}</a>` : ''}</h3>
+    <div style="display:flex;align-items:center;gap:14px;margin-bottom:4px">
+      <div style="position:relative;width:64px;height:64px;flex-shrink:0">
+        <svg viewBox="0 0 64 64" style="width:64px;height:64px;transform:rotate(-90deg)"><circle cx="32" cy="32" r="26" fill="none" stroke="#1B2232" stroke-width="7"/>
+        <circle cx="32" cy="32" r="26" fill="none" stroke="${h.col}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${h.sc / 100 * C} ${C}"/></svg>
+        <b class="num" style="position:absolute;inset:0;display:grid;place-items:center;font-size:18px">${h.sc}</b>
+      </div>
+      <div><div style="font-size:12.5px;color:var(--muted)">ציון ההתנהלות</div><div style="font-size:19px;font-weight:800;color:${h.col}">${h.label}</div>
+        <div style="font-size:12px;color:var(--dim)">נפלת? רואים איך מצמצמים נזק 💪</div></div>
+    </div>
+    ${list.slice(0, 3).map(i => insightRow(i)).join('') || '<div class="empty" style="padding:14px">הכל נראה טוב! 🎉</div>'}
+  </div>`;
+}
+
 // ---------- תחנות החודש (10 ו-15) ----------
 function milestoneDate(day){
   const t = todayStr(), [y, m] = t.split('-').map(Number);
@@ -1404,6 +1543,7 @@ document.addEventListener('click', e => {
   if (a === 'wizard') sheetWizard();
   if (a === 'setbal') sheetBalance();
   if (a === 'setlimits') sheetLimits();
+  if (a === 'coach') { const list = insights(); openSheet(`<h2>🧭 המאמן הפיננסי</h2><div class="muted">כל מה שזיהיתי - מהדחוף לטיפים</div>${list.map(i => insightRow(i, true)).join('')}`); }
   if (a === 'savelimits') {
     const cards = {}; $('sheet').querySelectorAll('[data-limcard]').forEach(i => { if (+i.value) cards[i.dataset.limcard] = +i.value; });
     state.limits = {bank: +$('limBank').value || 0, cards}; LS.set('limits', state.limits); closeSheet(); render(); toast('המסגרות נשמרו');
