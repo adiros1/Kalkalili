@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-h';
+const APP_VERSION = '2026.12.06-i';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -611,22 +611,33 @@ function depositCard(){
   const cashOut = occ.filter(o => o.type === 'expense' && o.date > today && o.date <= d15).reduce((s, o) => s + o.amount, 0);
   const cashAfter = cb.bal + cashIn - cashOut;
   const needZero = Math.max(0, Math.ceil(-min.bal / 50) * 50);
-  const lim = state.limits.bank || 0, needLimit = Math.max(0, Math.ceil((-min.bal - lim) / 50) * 50);
-  const canGive = Math.max(cashAfter, 0);
-  const depositBy = firstNeg ? (firstNeg <= today ? today : addDays(firstNeg, -1)) : null;
-  let rec;
-  if (!needZero) rec = `<div class="pill good" style="white-space:normal;margin-top:4px">✅ אין צורך להפקיד - העו"ש נשאר בפלוס עד ה-15</div>`;
-  else {
-    const amt = Math.min(needZero, Math.floor(canGive / 50) * 50);
-    const full = amt >= needZero;
-    rec = `<div style="background:rgba(124,92,255,.12);border-radius:14px;padding:12px;margin-top:4px">
-      <div style="font-weight:700;font-size:15px">💡 להפקיד <span class="num">${fmt(amt)}</span> מהמזומן${depositBy ? ` עד ${depositBy <= today ? 'היום' : dayLabel(depositBy)}` : ''}</div>
-      <div style="font-size:12.5px;color:var(--muted);margin-top:4px;line-height:1.5">
-        ${full ? 'ככה העו"ש לא יורד למינוס עד ה-15 - בלי ריבית מינוס.' : `המזומן מספיק רק לחלק. ${lim && amt < needLimit ? `<b style="color:var(--red)">גם אחרי ההפקדה צפויה חריגה מהמסגרת ב-${fmt(needLimit - amt)}.</b>` : lim ? 'אחרי ההפקדה העו"ש עדיין במינוס, אבל בתוך המסגרת.' : 'אחרי ההפקדה העו"ש עדיין במינוס, אבל פחות.'}`}
-        ${lim && needLimit && full ? `<br>מינימום כדי לא לחרוג מהמסגרת: <span class="num">${fmt(needLimit)}</span>.` : ''}
-      </div>
-      <div style="display:flex;gap:14px;margin-top:8px;font-size:12.5px"><span>עו"ש אחרי ה-15: <b class="num" style="color:${bankAfter + amt < 0 ? 'var(--red)' : 'var(--green)'}">${sfmt(bankAfter + amt)}</b></span><span>מזומן שיישאר: <b class="num">${sfmt(cashAfter - amt)}</b></span></div>
+  const lim = state.limits.bank || 0, needLimit = lim ? Math.max(0, Math.ceil((-min.bal - lim) / 50) * 50) : 0;
+  const canGive = Math.max(Math.floor(cashAfter / 50) * 50, 0);
+  // מתי צריך להפקיד: לפני היום הראשון שבו היתרה יורדת מתחת ליעד
+  const firstBelow = target => { let b = cf.now; if (b < target) return today; for (const e of cf.events.filter(e => e.date <= d15)) { b += e.amount; if (b < target) return e.date; } return null; };
+  const by = d => !d ? '' : d <= today ? 'עד היום' : `עד ${dayLabel(addDays(d, -1))}`;
+  const card = (title, sub, amt, accent) => `<div style="background:${accent ? 'rgba(255,107,122,.12)' : 'rgba(124,92,255,.12)'};border-radius:14px;padding:12px;margin-top:8px">
+      <div style="font-weight:700;font-size:15px">${title}</div>
+      <div style="font-size:12.5px;color:var(--muted);margin-top:4px;line-height:1.5">${sub}</div>
+      <div style="display:flex;gap:14px;margin-top:8px;font-size:12.5px;flex-wrap:wrap"><span>הנקודה הנמוכה אחרי: <b class="num" style="color:${min.bal + amt < 0 ? 'var(--red)' : 'var(--green)'}">${sfmt(min.bal + amt)}</b></span><span>מזומן שיישאר: <b class="num">${sfmt(cashAfter - amt)}</b></span></div>
     </div>`;
+  let rec = '';
+  if (!needZero) rec = `<div class="pill good" style="white-space:normal;margin-top:8px">✅ אין צורך להפקיד - העו"ש נשאר בפלוס עד ה-15</div>`;
+  else {
+    // 1. חובה: מה שצריך כדי לא לחרוג מהמסגרת
+    if (needLimit) {
+      const a = Math.min(needLimit, canGive);
+      rec += card(`⚠️ חובה: להפקיד <span class="num">${fmt(a)}</span> ${by(firstBelow(-lim))}`,
+        a >= needLimit ? `בלי זה החשבון יחרוג מהמסגרת (${fmt(lim)}) ב-${fmt(needLimit)} - ואז חיובים עלולים לחזור, והריבית על החריגה גבוהה יותר.` : `<b style="color:var(--red)">המזומן לא מספיק - גם אחרי ההפקדה תהיה חריגה של ${fmt(needLimit - a)}.</b> כדאי לדבר עם הבנק על הגדלת מסגרת זמנית.`, a, true);
+    }
+    // 2. מומלץ: לסגור את המינוס כולו (חוסך ריבית), כמה שהמזומן מאפשר
+    const full = Math.min(needZero, canGive);
+    if (full > needLimit) {
+      const save = Math.round(full * 0.12 / 365 * 20);
+      rec += card(`💡 ${needLimit ? 'אם אפשר - ' : ''}להפקיד <span class="num">${fmt(full)}</span>${needLimit ? '' : ' ' + by(firstBelow(0))}`,
+        full >= needZero ? `ככה העו"ש לא יורד למינוס עד ה-15 בכלל - בלי ריבית מינוס${save > 5 ? ` (חוסך בערך ${fmt(save)})` : ''}.` : `זה כל המזומן הפנוי. העו"ש עדיין יהיה במינוס, אבל קטן יותר${save > 5 ? ` - חוסך בערך ${fmt(save)} ריבית` : ''}. שים לב - לא יישאר מזומן להוצאות שוטפות.`, full, false);
+    }
+    if (!rec) rec = `<div class="pill bad" style="white-space:normal;margin-top:8px">אין מזומן פנוי להפקדה אחרי השכירות</div>`;
   }
   return `<div class="card">
     <h3>🧮 המצב אחרי ה-15</h3>
