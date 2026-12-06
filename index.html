@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-k';
+const APP_VERSION = '2026.12.06-l';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1281,18 +1281,26 @@ function viewIncome(){
   ${bankIn.length ? `<div class="card"><h3>🏦 נכנס לבנק החודש</h3>${bankIn.map(txRow).join('')}</div>` : ''}`;
 }
 function viewManualExp(){
-  const mk = monthKey(todayStr());
-  const occ = manualOccurrences().filter(o => o.type === 'expense' && monthKey(o.date) === mk);
-  const sum = occ.reduce((s, o) => s + o.amount, 0);
+  const today = todayStr(), mk = monthKey(today), nx = nextMonth(mk);
+  const occ = manualOccurrences().filter(o => o.type === 'expense');
+  const sumOf = m => occ.filter(o => monthKey(o.date) === m).reduce((s, o) => s + o.amount, 0);
+  // כל ההוצאות הידניות שהוגדרו (לא רק של המחזור הנוכחי) - עם המועד הבא של כל אחת
+  const defs = state.manual.filter(m => m.type === 'expense').map(m => {
+    const next = occ.filter(o => o.id === m.id && o.date >= today).sort((x, y) => x.date.localeCompare(y.date))[0];
+    return {...m, date: next ? next.date : m.date};
+  }).sort((x, y) => x.date.localeCompare(y.date));
   return `
   <div class="card hero">
-    <div class="k">הוצאות מחוץ לבנק ולאשראי ב${HEB_MONTHS[+mk.slice(5) - 1]}</div>
-    <div class="big num">${fmt(sum)}</div>
-    <span class="pill">שכירות במזומן, חובות, תשלומים ידניים</span>
+    <div class="k">הוצאות מחוץ לבנק ולאשראי</div>
+    <div class="stats" style="grid-template-columns:1fr 1fr">
+      <div class="stat"><div class="k">המחזור הנוכחי · <span dir="ltr">${cycleRange(mk)}</span></div><div class="v num">${fmt(sumOf(mk))}</div></div>
+      <div class="stat"><div class="k">המחזור הבא · <span dir="ltr">${cycleRange(nx)}</span></div><div class="v num">${fmt(sumOf(nx))}</div></div>
+    </div>
+    <span class="pill" style="margin-top:10px">שכירות במזומן, חובות, תשלומים ידניים</span>
   </div>
   <div class="card">
-    <h3>הוצאות ידניות</h3>
-    ${occ.map(manualRow).join('') || '<div class="empty" style="padding:14px">עוד לא הוספת הוצאות ידניות</div>'}
+    <h3>כל ההוצאות הידניות</h3>
+    ${defs.map(manualRow).join('') || '<div class="empty" style="padding:14px">עוד לא הוספת הוצאות ידניות</div>'}
     <button class="btn" style="margin-top:10px" data-addmanual="expense">+ הוצאה ידנית</button>
   </div>`;
 }
