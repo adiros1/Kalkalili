@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-n';
+const APP_VERSION = '2026.12.06-o';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1184,11 +1184,15 @@ function forecastData(mk){
 }
 // ---------- על מה הולך הכי הרבה כסף (30 יום אחרונים) + רעיונות לחיסכון ----------
 const SKIP_TOP = ['העברות', 'מזומן', 'הלוואות', 'שכירות', 'הכנסות', 'עמלות', 'ביטוח'];
+const topKey = (t, isC) => isC ? 'cat:' + t.cat : t.description.trim() + '|' + t.cat;
 function topSpend(){
   const to = todayStr(), from = addDays(to, -30);
   const list = TX.filter(t => t.amount < 0 && t.date > from && t.date <= to && !SKIP_TOP.includes(t.cat));
-  const g = {};
-  list.forEach(t => { const k = t.description.trim(); const x = g[k] = g[k] || {name: k, cat: t.cat, n: 0, sum: 0}; x.n++; x.sum -= t.amount; });
+  // קטגוריה שיצרת בעצמך (למשל עישונים) - מסוכמת כפריט אחד מכל המקומות. שאר ההוצאות - לפי מקום + קטגוריה
+  const g = {}, custom = LS.get('customCats', {});
+  list.forEach(t => { const isC = !!custom[t.cat], k = topKey(t, isC);
+    const x = g[k] = g[k] || {key: k, name: isC ? t.cat : t.description.trim(), cat: t.cat, isCat: isC, n: 0, sum: 0, places: new Set()};
+    x.n++; x.sum -= t.amount; x.places.add(t.description.trim()); });
   const merchants = Object.values(g).sort((a, b) => b.sum - a.sum);
   const cats = {}; list.forEach(t => cats[t.cat] = (cats[t.cat] || 0) - t.amount);
   return {merchants, cats, total: list.reduce((a, t) => a - t.amount, 0), list};
@@ -1206,7 +1210,9 @@ function savingIdeas(ts){
   const fuel = rx(/סונול|פז|דלק|דור אלון|ten|yellow|יילו/i, 'דלק ותחבורה'), fuelSum = fuel.reduce((a, m) => a + m.sum, 0);
   if (fuelSum >= 600) ideas.push({cat: 'דלק ותחבורה', e: '⛽', t: `דלק: <b class="num">${fmt(fuelSum)}</b> ב-${fuel.reduce((a, m) => a + m.n, 0)} תדלוקים`, s: r50(fuelSum * .06), how: 'מועדון/אפליקציית הנחות דלק (פז, סונול, דלק) או תחנה בשירות עצמי - כ-5%-7% הנחה'});
   // קניות קטנות ותכופות (מכולות, אליאקספרס)
-  const small = M.filter(m => m.n >= 4 && m.sum / m.n < 80 && !['אוכל בחוץ', 'מנויים', 'תקשורת'].includes(m.cat));
+  // קטגוריות שיצרת בעצמך (למשל עישונים)
+  M.filter(m => m.isCat && m.sum >= 150).slice(0, 1).forEach(m => ideas.push({cat: m.cat, e: CATS[m.cat]?.e || '📌', t: `${esc(m.cat)}: <b class="num">${fmt(m.sum)}</b> ב-30 יום (${m.n} פעמים)`, s: r50(m.sum * .25), how: 'הפחתה של רבע בלבד'}));
+  const small = M.filter(m => !m.isCat && m.n >= 4 && m.sum / m.n < 80 && !['אוכל בחוץ', 'מנויים', 'תקשורת'].includes(m.cat));
   if (small.length) { const sm = small.reduce((a, m) => a + m.sum, 0), n = small.reduce((a, m) => a + m.n, 0);
     if (sm >= 150) ideas.push({e: '🧾', t: `${n} קניות קטנות (${small.slice(0, 3).map(m => esc(m.name)).join(', ')}): <b class="num">${fmt(sm)}</b>`, s: r50(sm * .3), how: 'קניות "על הדרך" מצטברות - לרכז לקנייה מתוכננת אחת בשבוע'}); }
   // סופר: מכולות יקרות
@@ -1227,16 +1233,17 @@ function topSpendCard(){
   const ideas = savingIdeas(ts), tot = ideas.reduce((a, i) => a + i.s, 0);
   return `<div class="card">
     <h3>🔥 על מה הולך הכי הרבה · 30 יום</h3>
-    ${top.map((m, i) => `<div class="kv" data-merchant="${esc(m.name)}" style="cursor:pointer"><span>${i + 1}. ${CATS[m.cat]?.e || ''} ${esc(m.name)}<div style="font-size:11.5px;color:var(--dim)">${esc(m.cat)} · ${m.n} ${m.n === 1 ? 'פעם' : 'פעמים'} · ${Math.round(m.sum / ts.total * 100)}% מההוצאות המשתנות</div></span><b class="num">${fmt(m.sum)}</b></div>`).join('')}
+    ${top.map((m, i) => `<div class="kv" data-merchant="${esc(m.key)}" style="cursor:pointer"><span>${i + 1}. ${CATS[m.cat]?.e || ''} ${esc(m.name)}<div style="font-size:11.5px;color:var(--dim)">${m.isCat ? (m.places.size > 1 ? `${m.places.size} מקומות` : esc([...m.places][0])) : esc(m.cat)} · ${m.n} ${m.n === 1 ? 'פעם' : 'פעמים'} · ${Math.round(m.sum / ts.total * 100)}% מההוצאות המשתנות</div></span><b class="num">${fmt(m.sum)}</b></div>`).join('')}
     ${ideas.length ? `<div style="font-weight:700;margin:16px 0 6px">💡 איפה אפשר לחסוך <span style="color:var(--green)">· עד ~<span class="num">${fmt(tot)}</span> בחודש</span></div>
     ${ideas.map(i => `<div style="padding:8px 0;border-top:1px solid var(--line);font-size:13.5px;line-height:1.55">
       <div>${i.e} ${i.t}</div>
       <div style="color:var(--muted)">${i.how} ← <span style="color:var(--green)">חיסכון של ~<span class="num">${fmt(i.s)}</span></span></div></div>`).join('')}` : ''}
   </div>`;
 }
-function sheetMerchant(name){
-  const to = todayStr(), from = addDays(to, -30);
-  const list = TX.filter(t => t.amount < 0 && t.description.trim() === name && t.date > from && t.date <= to).sort((a, b) => b.date.localeCompare(a.date));
+function sheetMerchant(key){
+  const to = todayStr(), from = addDays(to, -30), custom = LS.get('customCats', {});
+  const list = TX.filter(t => t.amount < 0 && topKey(t, !!custom[t.cat]) === key && t.date > from && t.date <= to).sort((a, b) => b.date.localeCompare(a.date));
+  const name = key.startsWith('cat:') ? (CATS[key.slice(4)]?.e || '') + ' ' + key.slice(4) : key.split('|')[0];
   const sum = list.reduce((a, t) => a - t.amount, 0);
   openSheet(`<h2>${esc(name)}</h2><div class="muted">30 הימים האחרונים · ${list.length} ${list.length === 1 ? 'עסקה' : 'עסקאות'}</div>
     <div class="num" style="font-size:28px;font-weight:800;margin:10px 0">${fmt(sum)}</div>
