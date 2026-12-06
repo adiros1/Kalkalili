@@ -228,6 +228,7 @@ const state = {
   merchant: LS.get('merchant', {}),    // שם עסק -> category (כולל תנועות עתידיות)
   budgets: LS.get('budgets', {}),      // category -> amount
   goals: LS.get('goals', []),          // [{id,name,emoji,target,saved}]
+  balance: LS.get('balance', null),     // {amount, date} - יתרת עו"ש שהוזנה
   monthInc: LS.get('monthInc', {}),    // חודש -> {income, extraTo}
   plan: LS.get('plan', null),          // {income, savingMode, saving}
   debts: LS.get('debts', []),          // [{id,name,lender,monthly,remaining,original,left}]
@@ -409,6 +410,7 @@ function viewHome(){
     <div style="color:var(--muted);font-size:13.5px;margin:4px 0 12px">צפויה החודש הכנסה רגילה של <span class="num">${fmt(state.plan.income)}</span>, או שמשהו שונה?</div>
     <div class="row2" style="margin:0"><button class="btn" data-act="incnormal">כרגיל ✓</button><button class="btn ghost" data-act="monthinc">שונה החודש</button></div>
   </div>` : ''}
+  ${mk === monthKey(todayStr()) ? balanceCard() : ''}
   <div class="card hero">
     <div class="k">הוצאות ב${HEB_MONTHS[+mk.slice(5) - 1]}</div>
     <div class="big num">${fmt(exp)}</div>
@@ -476,6 +478,94 @@ function viewTx(){
     <div><div class="dayhead"><span>${dayLabel(d)}</span><span class="num">${sumExp(ts) ? '-' + fmt(sumExp(ts)) : ''}</span></div>
     <div class="card" style="padding:4px 16px">${ts.map(txRow).join('')}</div></div>`).join('')
     : '<div class="empty">לא נמצאו תנועות</div>'}`;
+}
+
+// ---------- תזרים עו"ש ----------
+const addDays = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`; };
+function nextOccur(day){
+  const t = todayStr(), [y, m] = t.split('-').map(Number);
+  const mk = (yy, mm) => { const last = new Date(yy, mm, 0).getDate(); return `${yy}-${pad(mm)}-${pad(Math.min(day, last))}`; };
+  const d = mk(y, m); if (d > t) return d;
+  return m === 12 ? mk(y + 1, 1) : mk(y, m + 1);
+}
+function cashflow(){
+  const raw = state.cache?.transactions || [], today = todayStr(), horizon = addDays(today, 30);
+  const isB = t => (t.account || '').includes('-');
+  const anchor = state.balance;
+  const now = anchor ? anchor.amount + raw.filter(t => isB(t) && t.date > anchor.date && t.date <= today).reduce((s, t) => s + t.amount, 0) : null;
+  const events = [];
+  // חיובי כרטיסי אשראי - לפי תאריך החיוב של כל עסקה
+  const bills = {};
+  raw.filter(t => !isB(t) && t.chargeDate > today && t.chargeDate <= horizon).forEach(t => { const k = t.account + '|' + t.chargeDate; bills[k] = (bills[k] || 0) + t.amount; });
+  Object.entries(bills).forEach(([k, v]) => { const [acc, d] = k.split('|'); if (v < 0) events.push({date: d, amount: v, label: 'חיוב ' + accLabel(acc), kind: 'card'}); });
+  // חיובים קבועים מהבנק (הלוואות, ביטוח, תקשורת...) שעוד לא ירדו
+  const ref = historyMonths().slice(-1)[0], cur = monthKey(today);
+  if (ref) {
+    // כבר ירד במחזור הנוכחי? (בטווח של 20 יום לפני המועד הצפוי)
+    const paid = (desc, d) => TX.some(x => x.isBank && x.description === desc && x.date > addDays(d, -20) && x.date <= today);
+    const done = new Set();
+    TX.filter(t => t.isBank && monthKey(t.date) === ref && t.amount < 0 && FIXED_CATS.includes(t.cat)).forEach(t => {
+      const d = nextOccur(+t.date.slice(8, 10));
+      if (done.has(t.description + d) || paid(t.description, d) || d > horizon) return;
+      done.add(t.description + d); events.push({date: d, amount: t.amount, label: t.description, kind: 'fixed'});
+    });
+    // הכנסה צפויה
+    const incTx = TX.filter(t => t.isBank && monthKey(t.date) === ref && t.amount > 0).sort((a, b) => b.amount - a.amount)[0];
+    const expInc = state.monthInc[cur]?.income || state.plan?.income || sumInc(inMonth(ref));
+    const got = TX.filter(t => t.isBank && t.amount > 0 && monthKey(t.date) === cur).reduce((s, t) => s + t.amount, 0);
+    if (incTx && expInc && got < expInc * 0.5) {
+      const d = nextOccur(+incTx.date.slice(8, 10)); if (d <= horizon) events.push({date: d, amount: expInc - got, label: 'הכנסה צפויה', kind: 'income'});
+    }
+  }
+  events.sort((a, b) => a.date.localeCompare(b.date) || b.amount - a.amount);
+  let bal = now ?? 0, min = {bal: bal, date: today};
+  events.forEach(e => { bal += e.amount; e.bal = bal; if (bal < min.bal) min = {bal, date: e.date}; });
+  const inSum = events.filter(e => e.amount > 0).reduce((s, e) => s + e.amount, 0), outSum = events.filter(e => e.amount < 0).reduce((s, e) => s - e.amount, 0);
+  return {now, events, end: bal, min, inSum, outSum, horizon};
+}
+const sfmt = n => (n < 0 ? '-' : '') + fmt(n);
+function balanceCard(){
+  const cf = cashflow();
+  if (cf.now === null) return `<div class="card">
+    <h3>🏦 מצב העו"ש</h3>
+    <div style="font-size:13.5px;color:var(--muted);line-height:1.6">ב-30 הימים הקרובים צפויים להיכנס <b class="num pos">${fmt(cf.inSum)}</b> ולצאת <b class="num neg">${fmt(cf.outSum)}</b>.<br>כדי לראות כמה יישאר לך בכל שלב - הזן פעם אחת את היתרה הנוכחית.</div>
+    <div class="row2"><button class="btn" data-act="setbal">הזנת יתרה</button><button class="btn ghost" data-act="cfdetail">פירוט</button></div></div>`;
+  const warn = cf.min.bal < 0;
+  return `<div class="card" style="${warn ? 'border:1px solid #FF6B7A66' : ''}">
+    <h3>🏦 מצב העו"ש <a data-act="cfdetail">פירוט</a></h3>
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:10px">
+      <div><div style="font-size:12.5px;color:var(--muted)">יתרה משוערת עכשיו</div>
+        <div class="num" style="font-size:30px;font-weight:800;${cf.now < 0 ? 'color:var(--red)' : ''}">${sfmt(cf.now)}</div></div>
+      <div style="text-align:left"><div style="font-size:12.5px;color:var(--muted)">בעוד 30 יום</div>
+        <div class="num" style="font-size:20px;font-weight:700;color:${cf.end < 0 ? 'var(--red)' : 'var(--green)'}">${sfmt(cf.end)}</div></div>
+    </div>
+    ${warn ? `<div class="pill bad" style="margin-top:12px;white-space:normal">⚠️ צפוי מינוס של <span class="num">${fmt(cf.min.bal)}</span> ב-${dm(cf.min.date)}</div>`
+      : cf.min.date !== todayStr() ? `<div style="font-size:12.5px;color:var(--muted);margin-top:10px">הנקודה הנמוכה: <b class="num" style="color:var(--text)">${fmt(cf.min.bal)}</b> ב-${dm(cf.min.date)}</div>` : ''}
+    <div style="font-size:11.5px;color:var(--dim);margin-top:8px">לפי יתרה שהזנת ב-${dm(state.balance.date)} · <a data-act="setbal" style="color:var(--accent2);cursor:pointer">עדכון יתרה</a></div>
+  </div>`;
+}
+function sheetCashflow(){
+  const cf = cashflow();
+  const ico = {card: '💳', fixed: '🏦', income: '💰'};
+  openSheet(`
+    <h2>🏦 תזרים העו"ש - 30 יום</h2>
+    <div class="muted">מה צפוי להיכנס ולצאת מהבנק, לפי הנתונים שלך</div>
+    <div class="stats" style="margin:12px 0">
+      <div class="stat"><div class="k">נכנס</div><div class="v num pos">${fmt(cf.inSum)}</div></div>
+      <div class="stat"><div class="k">יוצא</div><div class="v num neg">${fmt(cf.outSum)}</div></div>
+      <div class="stat"><div class="k">${cf.now === null ? 'נטו' : 'יתרה בסוף'}</div><div class="v num ${(cf.now === null ? cf.inSum - cf.outSum : cf.end) < 0 ? 'neg' : 'pos'}">${sfmt(cf.now === null ? cf.inSum - cf.outSum : cf.end)}</div></div>
+    </div>
+    ${cf.now !== null ? `<div class="kv"><span>היום · יתרה משוערת</span><b class="num">${sfmt(cf.now)}</b></div>` : ''}
+    ${cf.events.map(e => `<div class="kv"><span>${ico[e.kind]} ${esc(e.label)}<div style="font-size:11.5px;color:var(--dim)">${dayLabel(e.date)}${cf.now !== null ? ` · יתרה אחרי: <span class="num" style="color:${e.bal < 0 ? 'var(--red)' : 'inherit'}">${sfmt(e.bal)}</span>` : ''}</div></span>
+      <b class="num" style="color:${e.amount > 0 ? 'var(--green)' : 'var(--text)'}">${e.amount > 0 ? '+' : '-'}${fmt(e.amount)}</b></div>`).join('') || '<div class="empty">אין חיובים צפויים</div>'}
+    <div class="muted" style="margin-top:12px;line-height:1.5">הוצאות יומיומיות שעוד לא נעשו (סופר, דלק...) לא נכללות כאן - הן ייכנסו לחיוב הכרטיס של החודש הבא.</div>`);
+}
+function sheetBalance(){
+  openSheet(`
+    <h2>🏦 יתרת העו"ש</h2>
+    <div class="muted" style="line-height:1.6">פתח את אפליקציית הבנק והזן את היתרה שמופיעה שם עכשיו. מכאן האפליקציה תעדכן אותה לבד לפי התנועות.</div>
+    <div class="field"><label>יתרה נוכחית (₪) - במינוס? הוסף סימן מינוס</label><input id="balAmt" type="number" inputmode="decimal" value="${state.balance?.amount ?? ''}" placeholder="למשל 8500 או -1200"></div>
+    <button class="btn" data-act="savebal">שמירה</button>`);
 }
 
 // ---------- הכנסה משתנה לפי חודש ----------
@@ -1010,6 +1100,12 @@ document.addEventListener('click', e => {
   if (a === 'refresh') refresh();
   if (a === 'settings') sheetSettings();
   if (a === 'wizard') sheetWizard();
+  if (a === 'setbal') sheetBalance();
+  if (a === 'cfdetail') sheetCashflow();
+  if (a === 'savebal') {
+    const v = $('balAmt').value; if (v === '') { toast('הזן יתרה'); return; }
+    state.balance = {amount: +v, date: todayStr()}; LS.set('balance', state.balance); closeSheet(); render(); toast('היתרה נשמרה');
+  }
   if (a === 'monthinc') { if (!state.plan) { toast('קודם בונים תקציב בלשונית תקציב'); return; } sheetMonthInc(); }
   if (a === 'incnormal') { state.monthInc[state.month] = {income: state.plan.income, extraTo: 'saving'}; LS.set('monthInc', state.monthInc); render(); toast('מעולה - חודש רגיל'); }
   if (a === 'applyplan') {
