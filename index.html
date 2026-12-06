@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.06-p';
+const APP_VERSION = '2026.12.06-q';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1117,9 +1117,54 @@ function viewGoals(){
 function monthsLeft(d){ return d.left ? +d.left : (d.remaining && d.monthly ? Math.ceil(d.remaining / d.monthly) : 0); }
 function endLabel(n){ if (!n) return ''; const d = new Date(); d.setMonth(d.getMonth() + n); return `${HEB_MONTHS[d.getMonth()]} ${d.getFullYear()}`; }
 function viewExpenses(){
-  const tabs = [['cards', '💳 כרטיסי אשראי'], ['loans', '🏦 הלוואות'], ['cash', '💵 מזומן וידני'], ['forecast', '🔮 המחזור הבא']];
+  const tabs = [['fixed', '🔒 קבועות'], ['cards', '💳 כרטיסי אשראי'], ['loans', '🏦 הלוואות'], ['cash', '💵 מזומן וידני'], ['forecast', '🔮 המחזור הבא']];
   return `<div class="chips" style="margin-bottom:2px">${tabs.map(([k, l]) => `<button class="chip ${state.expTab === k ? 'on' : ''}" data-exptab="${k}">${l}</button>`).join('')}</div>
-    ${state.expTab === 'loans' ? viewDebts() : state.expTab === 'cash' ? viewManualExp() : state.expTab === 'forecast' ? expenseForecastView() : viewCards()}`;
+    ${state.expTab === 'fixed' ? viewFixedExp() : state.expTab === 'loans' ? viewDebts() : state.expTab === 'cash' ? viewManualExp() : state.expTab === 'forecast' ? expenseForecastView() : viewCards()}`;
+}
+// הוצאות קבועות: כל ספק/חיוב קבוע, מתי יורד, האם כבר ירד במחזור הזה ואיך משולם
+function viewFixedExp(){
+  const today = todayStr(), cur = monthKey(today), ref = historyMonths().filter(m => m !== cur).slice(-1)[0];
+  const items = {};
+  const add = (t, isCur) => {
+    const k = t.cat + '|' + t.description.trim();
+    const x = items[k] = items[k] || {cat: t.cat, desc: t.description.trim(), paid: 0, ref: 0, date: '', refDate: '', how: t.manual ? (t.method === 'cash' ? 'מזומן' : 'ידני') : t.isBank ? 'עו"ש' : 'כרטיס ••' + String(t.account).slice(-4)};
+    if (isCur) { if (t.date <= today) { x.paid -= t.amount; x.date = t.date; } else { x.next = t.date; x.ref = Math.max(x.ref, -t.amount); } }
+    else { x.ref -= t.amount; x.refDate = t.date; }
+  };
+  if (ref) inMonth(ref).filter(t => FIXED_CATS.includes(t.cat) && t.amount < 0).forEach(t => add(t, false));
+  inMonth(cur, true).filter(t => FIXED_CATS.includes(t.cat) && t.amount < 0).forEach(t => add(t, true));
+  // הוצאות ידניות קבועות (למשל שכירות במזומן) - תמיד מופיעות, עם המועד הקרוב
+  state.manual.filter(m => m.type === 'expense' && m.recurring && FIXED_CATS.includes(m.cat)).forEach(m => {
+    const k = m.cat + '|' + m.desc.trim(); if (items[k]) return;
+    const nx = manualOccurrences().filter(o => o.id === m.id && monthKey(o.date) >= cur).sort((a, b) => a.date.localeCompare(b.date))[0];
+    items[k] = {cat: m.cat, desc: m.desc.trim(), paid: 0, ref: m.amount, date: '', refDate: '', next: nx ? nx.date : m.date, how: m.method === 'cash' ? 'מזומן' : 'ידני'};
+  });
+  const list = Object.values(items).map(x => {
+    const exp = Math.max(x.ref, x.paid), done = x.paid > 0 && x.paid >= x.ref * .9;
+    let when = x.date || x.next;
+    if (!when && x.refDate) { const d = +x.refDate.slice(8, 10), ym = d >= CS() ? cur : nextMonth(cur); when = `${ym}-${pad(Math.min(d, 28))}`; }
+    return {...x, exp, done, when: when || ''};
+  }).filter(x => x.exp >= 1).sort((a, b) => a.when.localeCompare(b.when));
+  const total = list.reduce((s, x) => s + x.exp, 0), paid = list.reduce((s, x) => s + Math.min(x.paid, x.exp), 0);
+  const byC = {}; list.forEach(x => (byC[x.cat] = byC[x.cat] || []).push(x));
+  const cats = Object.entries(byC).sort((a, b) => b[1].reduce((s, x) => s + x.exp, 0) - a[1].reduce((s, x) => s + x.exp, 0));
+  return `
+  <div class="card hero">
+    <div class="k">הוצאות קבועות בחודש · <span dir="ltr">${cycleRange(cur)}</span></div>
+    <div class="big num">${fmt(total)}</div>
+    <span class="pill">${effIncome(cur) ? Math.round(total / effIncome(cur) * 100) + '% מההכנסה' : list.length + ' חיובים'}</span>
+    <div class="stats" style="grid-template-columns:1fr 1fr">
+      <div class="stat"><div class="k">כבר ירד</div><div class="v num" style="color:var(--green)">${fmt(paid)}</div></div>
+      <div class="stat"><div class="k">עוד צפוי לרדת</div><div class="v num neg">${fmt(Math.max(total - paid, 0))}</div></div>
+    </div>
+    <div class="bar" style="height:8px;margin-top:12px"><div style="width:${total ? Math.min(paid / total * 100, 100) : 0}%;background:linear-gradient(90deg,var(--accent),var(--accent2))"></div></div>
+  </div>
+  ${cats.map(([c, xs]) => `<div class="card">
+    <h3>${CATS[c]?.e || ''} ${esc(c)} <span style="color:var(--text)" class="num">${fmt(xs.reduce((s, x) => s + x.exp, 0))}</span></h3>
+    ${xs.map(x => `<div class="kv"><span>${esc(x.desc)}<div style="font-size:11.5px;color:var(--dim)">${x.date ? 'ירד ב-' + dm(x.date) : x.when ? 'צפוי ב-' + dm(x.when) : ''}${x.when && monthKey(x.when) !== cur ? ' (המחזור הבא)' : ''} · ${esc(x.how)}</div></span>
+      <span style="text-align:left"><b class="num">${fmt(x.exp)}</b><div style="font-size:11.5px;color:${x.done ? 'var(--green)' : 'var(--amber)'}">${x.done ? 'שולם ✓' : x.paid > 0 ? 'ירד ' + fmt(x.paid) + ' עד עכשיו' : 'ממתין'}</div></span></div>`).join('')}
+  </div>`).join('') || '<div class="card"><div class="empty">עוד לא זוהו הוצאות קבועות</div></div>'}
+  <div class="muted" style="text-align:center;margin:4px 0 12px">קבועות = שכירות, הלוואות, ביטוח, תקשורת, מנויים ועמלות. נמשך מהחודש הקודם ומהמחזור הנוכחי.</div>`;
 }
 function viewCards(){
   const raw = state.cache?.transactions || [], today = todayStr(), horizon = addDays(today, 31);
