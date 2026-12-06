@@ -471,25 +471,43 @@ function viewTx(){
 
 function viewBudget(){
   const list = inMonth(state.month), spent = Object.fromEntries(byCat(list));
-  const cats = EXPENSE_CATS.filter(c => state.budgets[c] || spent[c]);
-  const totalB = Object.values(state.budgets).reduce((s, v) => s + v, 0);
+  // קבועות: לא מגדירים - נמשכות מהנתונים
+  const exp = expectedFixed();
+  const fixedCats = FIXED_CATS.filter(c => exp[c] || spent[c]);
+  const fixedExp = fixedCats.reduce((s, c) => s + Math.max(exp[c] || 0, spent[c] || 0), 0);
+  const fixedPaid = fixedCats.reduce((s, c) => s + (spent[c] || 0), 0);
+  // משתנות: לפי התקציב
+  const cats = EXPENSE_CATS.filter(c => !FIXED_CATS.includes(c) && (state.budgets[c] || spent[c]));
+  const totalB = cats.reduce((s, c) => s + (state.budgets[c] || 0), 0);
   const totalS = cats.filter(c => state.budgets[c]).reduce((s, c) => s + (spent[c] || 0), 0);
   const isCur = state.month === monthKey(todayStr());
   const now = new Date(), dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const daysLeft = isCur ? dim - now.getDate() + 1 : 0;
   return `
   <div class="card hero">
-    <div class="k">תקציב חודשי</div>
+    <div class="k">נשאר להוצאות משתנות</div>
     ${totalB ? `<div class="big num">${fmt(Math.max(totalB - totalS, 0))}</div>
       <span class="pill ${totalS > totalB ? 'bad' : 'good'}">${totalS > totalB ? 'חריגה של ' + fmt(totalS - totalB) : 'נשאר מתוך ' + fmt(totalB)}</span>
       ${isCur && totalB > totalS ? `<div style="margin-top:12px;font-size:13px;color:var(--muted)">כ-<b class="num" style="color:var(--text)">${fmt((totalB - totalS) / daysLeft)}</b> ליום ב-${daysLeft} הימים שנשארו</div>` : ''}
       <div class="bar" style="height:8px;margin-top:14px"><div style="width:${Math.min(totalS / totalB * 100, 100)}%;background:${totalS > totalB ? 'var(--red)' : 'linear-gradient(90deg,var(--accent),var(--accent2))'}"></div></div>`
-    : `<div style="font-size:18px;font-weight:700;margin:6px 0">עוד לא הגדרת תקציב</div><div style="color:var(--muted);font-size:13.5px">אפשר לבנות תקציב אוטומטי לפי ההכנסות וההוצאות שלך</div>`}
+    : `<div style="font-size:18px;font-weight:700;margin:6px 0">עוד לא הגדרת תקציב</div><div style="color:var(--muted);font-size:13.5px">האפליקציה תבנה תקציב לפי ההכנסות וההוצאות שלך</div>`}
     ${state.plan?.saving ? `<div style="margin-top:12px;font-size:13px;color:var(--muted)">🐷 יעד חיסכון חודשי: <b class="num" style="color:var(--green)">${fmt(state.plan.saving)}</b></div>` : ''}
     <button class="btn" style="margin-top:16px" data-act="wizard">✨ ${totalB ? 'בנה תקציב מחדש' : 'בנה לי תקציב'}</button>
   </div>
+  ${fixedCats.length ? `<div class="card">
+    <h3>הוצאות קבועות · נמשך מהנתונים <span class="num" style="color:var(--text)">${fmt(fixedPaid)} / ${fmt(fixedExp)}</span></h3>
+    ${fixedCats.map(c => {
+      const e = Math.max(exp[c] || 0, spent[c] || 0), s = spent[c] || 0, p = e ? s / e : 0;
+      return `<div class="brow" data-cat="${esc(c)}" style="cursor:pointer">
+        <div class="line1"><div class="ico" style="background:${CATS[c].c}22">${CATS[c].e}</div>
+          <div class="grow"><div style="font-weight:600">${esc(c)}</div>
+          <div class="bar"><div style="width:${Math.min(p * 100, 100)}%;background:${CATS[c].c}"></div></div></div>
+          <div style="text-align:left"><b class="num">${fmt(s)}</b><div style="font-size:11.5px;color:var(--muted)">${p >= 1 ? 'שולם ✓' : 'צפוי <span class="num">' + fmt(e) + '</span>'}</div></div>
+        </div></div>`;
+    }).join('')}
+  </div>` : ''}
   <div class="card">
-    <h3>לפי קטגוריה</h3>
+    <h3>הוצאות משתנות</h3>
     ${cats.map(c => {
       const b = state.budgets[c] || 0, s = spent[c] || 0, p = b ? s / b : 0;
       const col = !b ? CATS[c].c : p > 1 ? 'var(--red)' : p > .8 ? 'var(--amber)' : 'var(--green)';
@@ -503,7 +521,6 @@ function viewBudget(){
     <button class="btn ghost" style="margin-top:12px" data-budget="__new">+ תקציב לקטגוריה נוספת</button>
   </div>`;
 }
-
 function viewGoals(){
   const g = state.goals;
   const total = g.reduce((s, x) => s + x.saved, 0), target = g.reduce((s, x) => s + x.target, 0);
@@ -572,9 +589,24 @@ function viewDebts(){
 // ---------- בונה תקציב ----------
 // קטגוריות קבועות - לא מקצצים בהן (הלוואות, ביטוח, מנויים...)
 const FIXED_CATS = ['הלוואות', 'ביטוח', 'תקשורת', 'מנויים', 'עמלות'];
+// חודש "מלא" = חודש שכל החשבונות כבר היו מחוברים מתחילתו (לא חודש חלקי מתחילת הסנכרון)
+function coverageStart(){
+  const first = {};
+  (state.cache?.transactions || []).forEach(t => { if (!first[t.account] || t.date < first[t.account]) first[t.account] = t.date; });
+  return Object.values(first).sort().pop() || '';
+}
+function fullMonths(){
+  const cur = monthKey(todayStr()), cs = coverageStart();
+  return monthsAvailable().filter(m => m < cur && `${m}-03` >= cs);
+}
 function historyMonths(){
-  const cur = monthKey(todayStr()), ms = monthsAvailable().filter(m => m < cur);
-  return ms.slice(-3); // עד 3 חודשים מלאים אחרונים
+  const f = fullMonths();
+  return f.length ? f.slice(-3) : monthsAvailable().filter(m => m < monthKey(todayStr())).slice(-1);
+}
+// הוצאות קבועות צפויות - לפי החודש המלא האחרון (הלוואות, ביטוח, מנויים...)
+function expectedFixed(){
+  const m = historyMonths().slice(-1)[0]; if (!m) return {};
+  return Object.fromEntries(byCat(inMonth(m)).filter(([c]) => FIXED_CATS.includes(c)));
 }
 function budgetPlan(income, mode, custom){
   const ms = historyMonths(), n = ms.length || 1;
@@ -583,7 +615,7 @@ function budgetPlan(income, mode, custom){
   delete avg['העברות'];
   const saving = mode === 'none' ? 0 : mode === 'custom' ? (+custom || 0) : Math.round(income * (+mode) / 100 / 50) * 50;
   const up = (v, step) => Math.ceil(v / step) * step, down = (v, step) => Math.floor(v / step) * step;
-  const fixed = Object.entries(avg).filter(([c]) => FIXED_CATS.includes(c)).map(([c, v]) => [c, up(v, 10)]).sort((a, b) => b[1] - a[1]);
+  const fixed = Object.entries(expectedFixed()).map(([c, v]) => [c, Math.round(v)]).sort((a, b) => b[1] - a[1]);
   const fixedSum = fixed.reduce((s, [, v]) => s + v, 0);
   const flexRaw = Object.entries(avg).filter(([c]) => !FIXED_CATS.includes(c) && v0(avg[c]));
   function v0(v){ return v >= 20; }
@@ -631,7 +663,7 @@ function wizardCalc(){
       <div class="stat"><div class="k">להוצאות</div><div class="v num">${fmt(r.fixedSum + r.flexSum)}</div></div>
     </div>
     ${warn}
-    ${r.fixed.length ? `<div style="font-weight:700;margin-top:12px">💳 הוצאות קבועות <span class="muted">· ${fmt(r.fixedSum)}</span></div>${r.fixed.map(([c, v]) => row(c, v)).join('')}` : ''}
+    ${r.fixed.length ? `<div style="font-weight:700;margin-top:12px">💳 הוצאות קבועות <span class="muted">· ${fmt(r.fixedSum)} · נמשך מהנתונים</span></div>${r.fixed.map(([c, v]) => row(c, v)).join('')}` : ''}
     ${r.flex.length ? `<div style="font-weight:700;margin-top:14px">🛒 הוצאות משתנות <span class="muted">· ${fmt(r.flexSum)}</span></div>${r.flex.map(([c, v, a]) => row(c, v, 'ממוצע עד היום: ' + fmt(a))).join('')}` : '<div class="empty">אין מספיק היסטוריה עדיין</div>'}
     <button class="btn" style="margin-top:16px" data-act="applyplan">החלת התקציב</button>
     <div class="muted" style="text-align:center;margin-top:8px">אפשר לשנות כל קטגוריה אחר כך בלחיצה עליה</div>`;
@@ -671,7 +703,7 @@ function sheetTx(key){
 
 function sheetBudget(cat){
   const isNew = cat === '__new';
-  const options = EXPENSE_CATS.filter(c => !state.budgets[c]);
+  const options = EXPENSE_CATS.filter(c => !state.budgets[c] && !FIXED_CATS.includes(c));
   openSheet(`
     <h2>${isNew ? 'תקציב חדש' : CATS[cat].e + ' ' + esc(cat)}</h2>
     <div class="muted">כמה אתה רוצה להוציא על זה בחודש?</div>
@@ -882,7 +914,7 @@ document.addEventListener('click', e => {
   if (a === 'wizard') sheetWizard();
   if (a === 'applyplan') {
     const r = state._plan; if (!r) return;
-    state.budgets = Object.fromEntries([...r.fixed, ...r.flex].map(([c, v]) => [c, v]).filter(([, v]) => v > 0));
+    state.budgets = Object.fromEntries(r.flex.map(([c, v]) => [c, v]).filter(([, v]) => v > 0));
     state.plan = {income: r.income, savingMode: $('sheet').dataset.wmode, saving: r.saving};
     LS.set('budgets', state.budgets); LS.set('plan', state.plan);
     closeSheet(); render(); toast('התקציב הוגדר ✓');
