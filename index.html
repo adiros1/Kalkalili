@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-p';
+const APP_VERSION = '2026.12.07-q';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1690,7 +1690,11 @@ function streakInfo(){
   return {streak, count, best};
 }
 function safeTodayCard(){
-  const s = safeToday(); if (!s) return '';
+  let s = null; try { s = safeToday(); } catch (e) {}
+  if (!s) return `<div class="card"><div style="font-weight:700">💚 מותר להוציא היום</div>
+    <div class="muted" style="font-size:13px;margin:6px 0 10px">כדי לחשב כמה מותר להוציא כל יום, צריך תקציב למחזור.</div>
+    <button class="btn" data-tab="budget">✨ לבניית תקציב</button>
+    <button class="btn ghost" data-act="afford" style="margin-top:8px">🤔 האם אני יכול להרשות לעצמי?</button></div>`;
   const k = streakInfo(), ok = s.todayLeft > 0, over = s.left <= 0, pct = s.perDay ? Math.min(s.spentToday / s.perDay * 100, 100) : 100;
   const badge = k.streak >= 14 ? '🏆' : k.streak >= 7 ? '🥇' : k.streak >= 3 ? '🥈' : '🔥';
   return `<div class="card" style="background:linear-gradient(135deg,${ok ? 'rgba(52,211,153,.14)' : 'rgba(255,107,122,.14)'},rgba(20,26,38,1) 70%)">
