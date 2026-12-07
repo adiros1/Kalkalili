@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-t';
+const APP_VERSION = '2026.12.07-u';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -236,6 +236,7 @@ const state = {
   cache: LS.get('cache', null),        // {updated, transactions}
   overrides: LS.get('overrides', {}),  // key -> category (תנועה בודדת)
   notes: LS.get('notes', {}),          // key -> הערה חופשית לתנועה
+  splits: LS.get('splits', {}),        // key -> [{cat, amount, note}] פיצול תנועה לכמה קטגוריות
   merchant: LS.get('merchant', {}),    // שם עסק -> category (כולל תנועות עתידיות)
   budgets: LS.get('budgets', {}),      // category -> amount
   goals: LS.get('goals', []),          // [{id,name,emoji,target,saved}]
@@ -280,7 +281,7 @@ const dayLabel = d => {
   return dt.toLocaleDateString('he-IL', {weekday: 'long', day: 'numeric', month: 'long'});
 };
 const dm = d => `${+d.slice(8, 10)}/${+d.slice(5, 7)}`;
-const txKey = t => [t.date, t.amount, t.description, t.account, t.id].join('|');
+const txKey = t => t.origKey || [t.date, t.amount, t.description, t.account, t.id].join('|');
 const accLabel = a => a === 'cash' ? 'מזומן' : a.includes('-') ? 'בנק הפועלים' : (state.cardNames[a] ? `${state.cardNames[a]} ••${a.slice(-4)}` : `כרטיס ••${a.slice(-4)}`);
 function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2200); }
 
@@ -307,6 +308,17 @@ function processData(){
     const cat = routedLoan && !state.overrides[txKey(t)] && !state.merchant[t.description] ? 'הלוואות' : categorize(t);
     return {...t, isBank, cardCharge, cat, note: state.notes[txKey(t)] || '', installment: inst ? `${inst[1]}/${inst[2]}` : null};
   }).filter(t => !(state.hideCardCharges && t.cardCharge));
+  // פיצול: תנועה אחת -> כמה קטגוריות (למשל משיכה: 5,300 שכירות + 700 חשמל)
+  const extra = [];
+  TX.forEach(t => {
+    const key = txKey(t), parts = state.splits[key]; if (!parts || !parts.length) return;
+    const sign = Math.sign(t.amount) || -1, total = Math.abs(t.amount);
+    let used = 0;
+    parts.forEach((pt, i) => { const a = Math.min(+pt.amount || 0, total - used); if (a <= 0) return; used += a;
+      extra.push({...t, amount: sign * a, cat: pt.cat, note: pt.note || '', origKey: key + '#s' + i, splitOf: key, installment: null}); });
+    t.origKey = key; t.splitParent = true; t.amount = sign * Math.round((total - used) * 100) / 100;
+  });
+  TX = TX.filter(t => !(t.splitParent && Math.abs(t.amount) < 0.01)).concat(extra);
   // רשומות ידניות במזומן נכנסות כתנועות רגילות
   manualOccurrences().filter(o => o.method === 'cash').forEach(o => TX.push({
     date: o.date, amount: o.type === 'income' ? o.amount : -o.amount, description: o.desc, memo: '', category: '', account: 'cash',
@@ -2177,7 +2189,8 @@ window.addEventListener('popstate', e => {
 history.replaceState({tab: 'home'}, '');
 
 function sheetTx(key){
-  const t = TX.find(x => txKey(x) === key); if (!t) return;
+  let t = TX.find(x => txKey(x) === key); if (!t) return;
+  if (t.splitOf) return sheetSplit(t.splitOf);
   openSheet(`
     <h2>${esc(t.description)}</h2>
     <div class="num" style="font-size:30px;font-weight:800;margin:6px 0 14px;${t.amount > 0 ? 'color:var(--green)' : ''}">${t.amount > 0 ? '+' : '-'}${fmt2(t.amount)}</div>
@@ -2200,10 +2213,32 @@ function sheetTx(key){
     </div>
     <div class="field"><label>הערה (לא חובה)</label><input id="txNote" value="${esc(t.note)}" placeholder="למשל: דוח חניה"></div>
     <button class="btn" data-savecat="1">שמירה לתנועה הזו</button>
-    <button class="btn ghost" style="margin-top:10px" data-applyall="1">שמירה לכל התנועות מ"${esc(t.description.slice(0, 18))}"</button>`);
+    <button class="btn ghost" style="margin-top:10px" data-applyall="1">שמירה לכל התנועות מ"${esc(t.description.slice(0, 18))}"</button>
+    <button class="btn ghost" style="margin-top:10px" data-split="${esc(key)}">✂️ פיצול לכמה קטגוריות${state.splits[key]?.length ? ` (${state.splits[key].length})` : ''}</button>`);
   $('sheet').dataset.key = key;
 }
 
+function sheetSplit(key){
+  const raw = (state.cache?.transactions || []).find(x => [x.date, x.amount, x.description, x.account, x.id].join('|') === key);
+  const main = TX.find(x => txKey(x) === key && !x.splitOf), total = Math.abs(raw ? raw.amount : (main?.amount || 0));
+  const parts = state.splits[key] || [];
+  const opts = c => Object.keys(CATS).map(k => `<option value="${esc(k)}" ${k === c ? 'selected' : ''}>${CATS[k].e} ${esc(k)}</option>`).join('');
+  const row = (pt, i) => `<div class="splitrow" style="display:flex;gap:8px;align-items:center;margin-top:8px">
+    <input class="spAmt" type="number" inputmode="decimal" value="${pt.amount || ''}" placeholder="סכום" style="width:96px;background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:10px">
+    <select class="spCat" style="flex:1;background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:10px">${opts(pt.cat || 'בית')}</select>
+    <input class="spNote" value="${esc(pt.note || '')}" placeholder="הערה" style="width:84px;background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:10px"></div>`;
+  openSheet(`<h2>✂️ פיצול: ${esc(raw?.description || main?.description || '')}</h2>
+    <div class="muted" style="line-height:1.6">סה"כ ${fmt2(total)} · ${raw ? dayLabel(raw.date) : ''}<br>הוסף את החלקים שהולכים לקטגוריות אחרות. מה שנשאר - נשאר ב<b>${esc(main?.cat || '')}</b>.</div>
+    <div id="spRows">${(parts.length ? parts : [{}]).map(row).join('')}</div>
+    <button class="btn ghost" data-spadd="1" style="margin-top:10px">+ חלק נוסף</button>
+    <div id="spLeft" class="muted" style="margin-top:10px"></div>
+    <button class="btn" data-spsave="${esc(key)}" style="margin-top:10px">שמירה</button>
+    ${parts.length ? `<button class="btn ghost" data-spclear="${esc(key)}" style="margin-top:8px">ביטול הפיצול</button>` : ''}`);
+  $('sheet').dataset.sptotal = total; $('sheet').dataset.sprow = row({}, 0).replace(/\n/g, '');
+  const upd = () => { const used = [...document.querySelectorAll('.spAmt')].reduce((a, i) => a + (+i.value || 0), 0);
+    $('spLeft').innerHTML = used > total ? `<span style="color:var(--red)">יותר מהסכום הכולל ב-${fmt2(used - total)}</span>` : `נשאר ב${esc(main?.cat || '')}: <b class="num">${fmt2(total - used)}</b>`; };
+  $('spRows').addEventListener('input', upd); upd();
+}
 function sheetCatDetail(c){
   const list = inMonth(state.month).filter(t => t.cat === c && t.amount < 0);
   const B = monthBudgets(state.month), b = B[c] || 0, s = list.reduce((a, t) => a - t.amount, 0);
@@ -2368,9 +2403,16 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
+  if (d.split) { sheetSplit(d.split); return; }
+  if (d.spadd) { $('spRows').insertAdjacentHTML('beforeend', $('sheet').dataset.sprow); return; }
+  if (d.spsave) { const parts = [...document.querySelectorAll('.splitrow')].map(r => ({amount: +r.querySelector('.spAmt').value || 0, cat: r.querySelector('.spCat').value, note: r.querySelector('.spNote').value.trim()})).filter(p => p.amount > 0);
+    const used = parts.reduce((a, p) => a + p.amount, 0); if (used > +$('sheet').dataset.sptotal + 0.01) { toast('הסכום גדול מהתנועה'); return; }
+    if (parts.length) state.splits[d.spsave] = parts; else delete state.splits[d.spsave];
+    LS.set('splits', state.splits); processData(); closeSheet(); render(); toast('הפיצול נשמר ✓'); return; }
+  if (d.spclear) { delete state.splits[d.spclear]; LS.set('splits', state.splits); processData(); closeSheet(); render(); toast('הפיצול בוטל'); return; }
   if (d.afcat) { $('sheet').dataset.afcat = d.afcat; $('sheet').querySelectorAll('[data-afcat]').forEach(b => b.classList.toggle('on', b === el)); affordCalc(); return; }
   if ((d.geo || d.geosale || d.geodel || d.gsdays || d.garad) && geoClick(el, d)) return;
   if (d.tab) { goTab(d.tab); return; }
