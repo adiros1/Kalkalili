@@ -26,9 +26,14 @@ input{font-family:inherit}
 .num{font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate}
 
 /* header */
-.top{position:sticky;top:0;z-index:20;background:linear-gradient(var(--bg) 70%,transparent);padding:calc(14px + env(safe-area-inset-top)) 18px 10px;display:flex;align-items:center;justify-content:space-between}
-.top h1{font-size:22px;font-weight:800;letter-spacing:-.3px}
-.top .sub{font-size:12px;color:var(--muted);margin-top:2px}
+.top{position:sticky;top:0;z-index:20;background:linear-gradient(var(--bg) 72%,transparent);padding:calc(12px + env(safe-area-inset-top)) 18px 12px;display:grid;grid-template-columns:44px 1fr 44px;align-items:center}
+.top .ttl{display:flex;flex-direction:column;align-items:center;text-align:center;min-width:0}
+.top .tline{display:flex;align-items:center;gap:8px}
+.top .te{width:34px;height:34px;border-radius:12px;display:grid;place-items:center;font-size:18px;background:linear-gradient(135deg,rgba(124,92,255,.28),rgba(61,165,255,.22));box-shadow:inset 0 0 0 1px rgba(255,255,255,.07)}
+.top h1{font-size:23px;font-weight:800;letter-spacing:-.3px;background:linear-gradient(90deg,#FFFFFF,#BFD3FF);-webkit-background-clip:text;background-clip:text;color:transparent}
+.top .bar{width:34px;height:3px;border-radius:3px;background:linear-gradient(90deg,var(--accent),var(--accent2));margin-top:6px}
+.top .sub{font-size:11.5px;color:var(--muted);margin-top:5px;display:flex;align-items:center;gap:5px}
+.top .sub i{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 6px var(--green)}
 .iconbtn{width:40px;height:40px;border-radius:14px;background:var(--card);display:grid;place-items:center;font-size:18px}
 .iconbtn.spin span{display:inline-block;animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -158,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-h';
+const APP_VERSION = '2026.12.07-i';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -2003,11 +2008,13 @@ function render(){
   const scrollY = window.scrollY;
   $('app').innerHTML = `
     <div class="top">
-      <div><h1>${titles[state.tab]}</h1><div class="sub">${state.loading ? 'מעדכן...' : upd ? 'עודכן ' + upd : ''}</div></div>
-      <div style="display:flex;gap:8px">
-        <button class="iconbtn ${state.loading ? 'spin' : ''}" data-act="refresh"><span>↻</span></button>
-        <button class="iconbtn" data-act="settings">⚙️</button>
+      <button class="iconbtn ${state.loading ? 'spin' : ''}" data-act="refresh"><span>↻</span></button>
+      <div class="ttl">
+        <div class="tline">${state.tab !== 'home' ? `<span class="te">${(TABS.find(t => t[0] === state.tab) || [])[1] || ''}</span>` : ''}<h1>${titles[state.tab]}</h1></div>
+        <div class="bar"></div>
+        <div class="sub">${state.loading ? 'מעדכן...' : upd ? `<i></i>עודכן ${upd}` : ''}</div>
       </div>
+      <button class="iconbtn" data-act="settings">⚙️</button>
     </div>
     ${!['goals', 'debts', 'income', 'summary'].includes(state.tab) ? `<div class="month">
       <button data-act="mprev" ${months.length && state.month <= months[0] ? 'disabled' : ''}>›</button>
