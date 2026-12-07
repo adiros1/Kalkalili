@@ -39,6 +39,10 @@ input{font-family:inherit}
 .month .lbl{font-weight:700;font-size:16px;min-width:130px;text-align:center}
 
 .wrap{padding:0 16px;display:flex;flex-direction:column;gap:14px}
+.vleg{display:flex;flex-wrap:wrap;gap:12px;font-size:11.5px;color:var(--muted);margin-top:8px}
+.vleg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-left:5px;vertical-align:-1px}
+.vleg i.dash{height:0;width:14px;border-top:2px dashed #8B96AD;border-radius:0}
+.vtip{position:fixed;z-index:99;background:#EEF2FA;color:#0B0F17;font-size:12.5px;font-weight:600;padding:6px 10px;border-radius:9px;pointer-events:none;display:none;max-width:260px;box-shadow:0 6px 20px rgba(0,0,0,.4)}
 .card{background:var(--card);border-radius:var(--radius);padding:18px}
 .card h3{font-size:14px;font-weight:600;color:var(--muted);margin-bottom:12px;display:flex;justify-content:space-between;align-items:center}
 .card h3 a{color:var(--accent2);font-size:13px;font-weight:500;cursor:pointer}
@@ -154,7 +158,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-g';
+const APP_VERSION = '2026.12.07-h';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1351,6 +1355,146 @@ function sheetMerchant(key){
 }
 const fline = (l, v, col) => `<div style="display:flex;justify-content:space-between;padding:3px 0;color:var(--muted);font-size:13px"><span>${l}</span><b class="num" style="color:${col || 'var(--text)'}">${v}</b></div>`;
 // ---------- לשונית סיכום: כל הסיכומים במקום אחד ----------
+// ---------- גרפים לסיכום (SVG, בלי ספריות) ----------
+// פלטה קטגורית מאומתת למשטח הכהה (#141A26) - סדר קבוע, לא מחזורי
+const VIZ = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#9887ef'], VIZ_OTHER = '#5E6880';
+const EXP_SKIP = c => c === 'העברות' || c === 'הכנסות';
+const kfmt = v => Math.abs(v) >= 1000 ? (v / 1000).toFixed(Math.abs(v) >= 10000 ? 0 : 1).replace('.0', '') + 'K' : Math.round(v) + '';
+// סכום הוצאות לפי יום במחזור (מצטבר)
+function cumByDay(mk, upto){
+  const len = cycleLen(mk), d = new Array(len + 1).fill(0);
+  inMonth(mk).filter(t => t.amount < 0 && !EXP_SKIP(t.cat)).forEach(t => { const i = cycleDay(t.date); if (i >= 1 && i <= len) d[i] -= t.amount; });
+  for (let i = 1; i <= len; i++) d[i] += d[i - 1];
+  return upto ? d.slice(0, upto + 1) : d;
+}
+const catSpend = list => { const m = {}; list.filter(t => t.amount < 0 && !EXP_SKIP(t.cat)).forEach(t => m[t.cat] = (m[t.cat] || 0) - t.amount); return m; };
+
+// 1. קצב ההוצאות: המחזור הנוכחי מול הקודם ומול התקציב
+function paceChart(){
+  const cur = monthKey(todayStr()), prev = prevMonth(cur), day = cycleDay(todayStr()), len = cycleLen(cur);
+  const a = cumByDay(cur, day), p = cumByDay(prev), hasPrev = p[p.length - 1] > 0;
+  const B = monthBudgets(cur), budget = Object.values(B).reduce((s, v) => s + v, 0) + Object.values(expectedFixed(cur)).reduce((s, v) => s + v, 0);
+  const max = Math.max(a[a.length - 1], hasPrev ? p[Math.min(len, p.length - 1)] : 0, budget, 1) * 1.08;
+  const W = 340, H = 170, L = 6, R = 40, T = 10, Bm = 22, x = i => L + (W - L - R) * ((i - 1) / Math.max(len - 1, 1)), y = v => T + (H - T - Bm) * (1 - v / max);
+  const path = arr => arr.slice(1).map((v, i) => `${i ? 'L' : 'M'}${x(i + 1).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  const now = a[a.length - 1], then = hasPrev ? p[Math.min(day, p.length - 1)] : 0, diff = now - then;
+  const ticks = [0, max / 2, max].map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#252E42" stroke-width="1"/><text x="${W - R + 6}" y="${y(v) + 4}" fill="#5E6880" font-size="10">${kfmt(v)}</text>`).join('');
+  const tips = a.slice(1).map((v, i) => `<rect x="${x(i + 1) - 6}" y="${T}" width="12" height="${H - T - Bm}" fill="transparent" data-tip="יום ${i + 1}: ${fmt(v)}${hasPrev && p[i + 1] !== undefined ? ' · מחזור קודם ' + fmt(p[i + 1]) : ''}"/>`).join('');
+  return `<div class="card">
+    <h3>📈 קצב ההוצאות · יום ${day} מתוך ${len}</h3>
+    <div style="font-size:13.5px;color:var(--muted);margin:-4px 0 8px">${hasPrev ? `עד היום הוצאת <b class="num" style="color:var(--text)">${fmt(now)}</b> - <b style="color:var(--text)">${diff > 0 ? '▲ ' + fmt(diff) + ' יותר' : '▼ ' + fmt(-diff) + ' פחות'}</b> מאשר באותו יום במחזור הקודם` : `עד היום הוצאת <b class="num" style="color:var(--text)">${fmt(now)}</b>`}</div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;direction:ltr" class="viz">
+      ${ticks}
+      ${budget ? `<line x1="${L}" x2="${W - R}" y1="${y(budget)}" y2="${y(budget)}" stroke="#8B96AD" stroke-width="1.5" stroke-dasharray="5 4"/><text x="${L + 2}" y="${y(budget) - 5}" fill="#8B96AD" font-size="10" text-anchor="start">${kfmt(budget)} :תקציב</text>` : ''}
+      ${hasPrev ? `<path d="${path(p.slice(0, len + 1))}" fill="none" stroke="#5E6880" stroke-width="2" stroke-linejoin="round"/>` : ''}
+      <path d="${path(a)}" fill="none" stroke="${VIZ[0]}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="${x(day)}" cy="${y(now)}" r="4.5" fill="${VIZ[0]}" stroke="#141A26" stroke-width="2"/>
+      <text x="${L}" y="${H - 6}" fill="#5E6880" font-size="10">${dm(cycleStartDate(cur))}</text>
+      <text x="${W - R}" y="${H - 6}" fill="#5E6880" font-size="10" text-anchor="end">${dm(addDays(cycleStartDate(nextMonth(cur)), -1))}</text>
+      ${tips}
+    </svg>
+    <div class="vleg"><span><i style="background:${VIZ[0]}"></i>המחזור הנוכחי</span>${hasPrev ? `<span><i style="background:#5E6880"></i>המחזור הקודם</span>` : ''}${budget ? `<span><i class="dash"></i>תקציב</span>` : ''}</div>
+  </div>`;
+}
+
+// 2. לאן הלך הכסף: דונאט לפי קטגוריה
+function donutChart(){
+  const cur = monthKey(todayStr()), m = catSpend(inMonth(cur)), ent = Object.entries(m).sort((x, y) => y[1] - x[1]);
+  const total = ent.reduce((s, [, v]) => s + v, 0); if (!total) return '';
+  const top = ent.slice(0, 6), rest = ent.slice(6).reduce((s, [, v]) => s + v, 0), segs = [...top.map(([c, v], i) => ({c, v, col: VIZ[i]})), ...(rest ? [{c: 'שאר הקטגוריות', v: rest, col: VIZ_OTHER}] : [])];
+  const prevDay = cycleDay(todayStr()), pm = catSpend(inMonth(prevMonth(cur)).filter(t => cycleDay(t.date) <= prevDay));
+  const R = 62, r = 42, C = 80; let ang = -Math.PI / 2;
+  const arc = (s, e) => { const g = 0.025, s2 = s + g / 2, e2 = e - g / 2, lg = e2 - s2 > Math.PI ? 1 : 0, P = (rad, t) => `${(C + rad * Math.cos(t)).toFixed(2)},${(C + rad * Math.sin(t)).toFixed(2)}`;
+    return `M${P(R, s2)}A${R},${R} 0 ${lg} 1 ${P(R, e2)}L${P(r, e2)}A${r},${r} 0 ${lg} 0 ${P(r, s2)}Z`; };
+  const paths = segs.map(sg => { const e = ang + 2 * Math.PI * sg.v / total, d = segs.length === 1 ? `M${C},${C - R}a${R},${R} 0 1 1 -0.01,0Z` : arc(ang, e); ang = e;
+    return `<path d="${d}" fill="${sg.col}" data-tip="${esc(sg.c)}: ${fmt(sg.v)} (${Math.round(sg.v / total * 100)}%)"/>`; }).join('');
+  return `<div class="card">
+    <h3>🍩 לאן הלך הכסף · המחזור הנוכחי</h3>
+    <div style="display:flex;gap:14px;align-items:center">
+      <svg viewBox="0 0 160 160" width="44%" style="flex:none;max-width:170px" class="viz">${paths}
+        <text x="80" y="76" text-anchor="middle" fill="#8B96AD" font-size="11">סה"כ</text>
+        <text x="80" y="96" text-anchor="middle" fill="#EEF2FA" font-size="17" font-weight="800">${kfmt(total)}</text></svg>
+      <div style="flex:1;min-width:0">${segs.map(sg => { const pv = pm[sg.c], d = pv ? sg.v - pv : null;
+        return `<div ${sg.c !== 'שאר הקטגוריות' ? `data-catdetail="${esc(sg.c)}"` : ''} style="display:flex;align-items:center;gap:7px;padding:4px 0;font-size:13px;cursor:pointer">
+          <i style="width:10px;height:10px;border-radius:3px;background:${sg.col};flex:none"></i>
+          <span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(sg.c)}</span>
+          <b class="num">${kfmt(sg.v)}</b><span style="color:var(--dim);width:32px;text-align:left" class="num">${Math.round(sg.v / total * 100)}%</span></div>`; }).join('')}</div>
+    </div>
+  </div>`;
+}
+
+// 3. כל קטגוריה מול אותה נקודה במחזור הקודם (סטייה דו-כיוונית)
+function compareChart(){
+  const cur = monthKey(todayStr()), day = cycleDay(todayStr());
+  const a = catSpend(inMonth(cur)), p = catSpend(inMonth(prevMonth(cur)).filter(t => cycleDay(t.date) <= day));
+  if (!Object.keys(p).length) return '';
+  const rows = [...new Set([...Object.keys(a), ...Object.keys(p)])].map(c => ({c, d: (a[c] || 0) - (p[c] || 0), now: a[c] || 0, then: p[c] || 0}))
+    .filter(r => Math.abs(r.d) >= 30).sort((x, y) => Math.abs(y.d) - Math.abs(x.d)).slice(0, 7);
+  if (!rows.length) return '';
+  const max = Math.max(...rows.map(r => Math.abs(r.d)));
+  return `<div class="card">
+    <h3>⚖️ מול המחזור הקודם · עד יום ${day}</h3>
+    ${rows.map(r => { const w = Math.max(Math.abs(r.d) / max * 50, 2), up = r.d > 0;
+      return `<div data-catdetail="${esc(r.c)}" style="display:grid;grid-template-columns:92px 1fr 64px;align-items:center;gap:8px;padding:5px 0;font-size:13px;cursor:pointer" data-tip="${esc(r.c)}: ${fmt(r.now)} עכשיו · ${fmt(r.then)} באותו יום במחזור הקודם">
+        <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${CATS[r.c]?.e || ''} ${esc(r.c)}</span>
+        <div style="position:relative;height:12px;direction:ltr"><div style="position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:#5E6880"></div>
+          <div style="position:absolute;top:0;height:12px;border-radius:${up ? '0 4px 4px 0' : '4px 0 0 4px'};background:${up ? VIZ[1] : VIZ[0]};${up ? `left:50%` : `right:50%`};width:${w}%"></div></div>
+        <b class="num" style="text-align:left;font-size:12.5px">${up ? '▲' : '▼'} ${kfmt(Math.abs(r.d))}</b></div>`; }).join('')}
+    <div class="vleg"><span><i style="background:${VIZ[0]}"></i>פחות מבמחזור הקודם</span><span><i style="background:${VIZ[1]}"></i>יותר</span></div>
+  </div>`;
+}
+
+// 4. המחזורים האחרונים: הכנסות מול הוצאות
+function historyChart(){
+  const cur = monthKey(todayStr()), ms = []; let m = cur;
+  for (let i = 0; i < 5; i++) { const l = inMonth(m); if (l.length) ms.unshift(m); m = prevMonth(m); }
+  if (ms.length < 2) return '';
+  const data = ms.map(mk => { const l = inMonth(mk); return {mk, inc: l.filter(t => t.amount > 0 && t.cat !== 'העברות').reduce((s, t) => s + t.amount, 0), exp: sumExp(l.filter(t => !EXP_SKIP(t.cat)))}; });
+  const max = Math.max(...data.flatMap(d => [d.inc, d.exp]), 1) * 1.1, W = 340, H = 160, T = 10, Bm = 34, gw = (W - 10) / data.length, bw = Math.min(22, gw / 3.2);
+  const y = v => T + (H - T - Bm) * (1 - v / max), base = H - Bm;
+  return `<div class="card">
+    <h3>🗓️ המחזורים האחרונים</h3>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block" class="viz">
+      <line x1="0" x2="${W}" y1="${base}" y2="${base}" stroke="#252E42"/>
+      ${data.map((d, i) => { const cx = 5 + gw * i + gw / 2, net = d.inc - d.exp, bar = (v, xx, col, lbl) => v > 0 ? `<path d="M${xx},${base}V${y(v) + 4}q0,-4 4,-4h${bw - 8}q4,0 4,4V${base}Z" fill="${col}" data-tip="${lbl}: ${fmt(v)}"/>` : '';
+        return `${bar(d.inc, cx + 1, VIZ[2], 'הכנסות ' + monthLabel(d.mk))}${bar(d.exp, cx - bw - 1, VIZ[1], 'הוצאות ' + monthLabel(d.mk))}
+          <text x="${cx}" y="${base + 14}" text-anchor="middle" fill="#8B96AD" font-size="10.5">${dm(cycleStartDate(d.mk))}${d.mk === cur ? ' ◂' : ''}</text>
+          <text x="${cx}" y="${base + 28}" text-anchor="middle" fill="${net < 0 ? '#eb6263' : '#EEF2FA'}" font-size="10.5" font-weight="700">${net < 0 ? '−' : '+'}${kfmt(Math.abs(net))}</text>`; }).join('')}
+    </svg>
+    <div class="vleg"><span><i style="background:${VIZ[2]}"></i>הכנסות</span><span><i style="background:${VIZ[1]}"></i>הוצאות</span><span style="color:var(--dim)">המספר למטה = מאזן המחזור</span></div>
+  </div>`;
+}
+
+// 5. תחזית העו"ש - קו יתרה ל-30 הימים הקרובים
+function balanceSpark(cf){
+  if (cf.now === null) return '';
+  const today = todayStr(), pts = [{date: today, bal: cf.now}]; cf.events.forEach(e => pts.push({date: e.date, bal: e.bal, label: e.label, amount: e.amount}));
+  const end = cf.horizon || addDays(today, 30), span = Math.max((new Date(end) - new Date(today)) / 864e5, 1);
+  const vals = pts.map(p => p.bal), lo = Math.min(...vals, 0), hi = Math.max(...vals, 0), pad = (hi - lo) * .12 || 100;
+  const W = 340, H = 120, L = 4, R = 40, T = 8, Bm = 18, x = d => L + (W - L - R) * Math.min((new Date(d) - new Date(today)) / 864e5 / span, 1), y = v => T + (H - T - Bm) * (1 - (v - (lo - pad)) / (hi + pad - (lo - pad)));
+  let d = `M${x(today)},${y(cf.now)}`; pts.slice(1).forEach((p, i) => { d += `H${x(p.date).toFixed(1)}V${y(p.bal).toFixed(1)}`; }); d += `H${x(end)}`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;margin-top:12px;direction:ltr" class="viz">
+    <line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="#8B96AD" stroke-width="1" stroke-dasharray="3 3"/><text x="${W - R + 6}" y="${y(0) + 4}" fill="#8B96AD" font-size="10">0</text>
+    <path d="${d}" fill="none" stroke="${VIZ[0]}" stroke-width="2" stroke-linejoin="round"/>
+    ${pts.slice(1).map(p => `<circle cx="${x(p.date)}" cy="${y(p.bal)}" r="4" fill="${p.amount > 0 ? VIZ[2] : VIZ[1]}" stroke="#141A26" stroke-width="2"/><circle cx="${x(p.date)}" cy="${y(p.bal)}" r="11" fill="transparent" data-tip="${dm(p.date)} · ${esc(p.label || '')} ${p.amount > 0 ? '+' : ''}${fmt(p.amount)} → ${sfmt(p.bal)}"/>`).join('')}
+    <text x="${L}" y="${H - 4}" fill="#5E6880" font-size="10">היום</text><text x="${W - R}" y="${H - 4}" fill="#5E6880" font-size="10" text-anchor="end">${dm(end)}</text>
+  </svg>
+  <div class="vleg"><span><i style="background:${VIZ[2]}"></i>נכנס</span><span><i style="background:${VIZ[1]}"></i>יוצא</span><span style="color:var(--dim)">לחץ על נקודה לפרטים</span></div>`;
+}
+
+// טולטיפ במגע/ריחוף לכל אלמנט עם data-tip
+(function(){
+  let tip;
+  const show = (el, ev) => { if (!tip) { tip = document.createElement('div'); tip.className = 'vtip'; document.body.appendChild(tip); }
+    tip.textContent = el.dataset.tip; tip.style.display = 'block';
+    const r = tip.getBoundingClientRect(), px = Math.min(Math.max(ev.clientX - r.width / 2, 8), innerWidth - r.width - 8);
+    tip.style.left = px + 'px'; tip.style.top = Math.max(ev.clientY - r.height - 14, 8) + 'px'; };
+  const hide = () => { if (tip) tip.style.display = 'none'; };
+  document.addEventListener('pointermove', e => { const el = e.target.closest && e.target.closest('.viz [data-tip]'); el ? show(el, e) : hide(); });
+  document.addEventListener('pointerdown', e => { const el = e.target.closest && e.target.closest('.viz [data-tip]'); el ? show(el, e) : hide(); });
+  document.addEventListener('scroll', hide, true);
+})();
+
 function viewSummary(){
   const today = todayStr(), cur = monthKey(today), cf = cashflow(), cb = cashBox(), h = healthScore(insights());
   const curList = inMonth(cur), inNow = sumInc(curList), outNow = sumExp(curList);
@@ -1376,16 +1520,20 @@ function viewSummary(){
       ${box('נשאר בתקציב', fmt(budLeft))}
     </div>
   </div>
+  ${paceChart()}
+  ${donutChart()}
+  ${compareChart()}
   <div class="card">
     <h3>🏦 תחזית העו"ש <a data-act="cfdetail">פירוט</a></h3>
     ${cf.now === null ? '<div class="muted">צריך יתרת עו"ש</div>' : `<div class="stats" style="margin-top:0">
       ${box('בעוד 30 יום', sfmt(cf.end), cf.end < 0 ? 'var(--red)' : 'var(--green)')}
       ${box('הנקודה הנמוכה', sfmt(cf.min.bal), cf.min.bal < 0 ? 'var(--red)' : 'var(--text)')}
       ${box('מתי', dm(cf.min.date))}
-    </div>`}
+    </div>${balanceSpark(cf)}`}
   </div>
   ${depositCard()}
   ${topSpendCard()}
+  ${historyChart()}
   <div class="card">
     <h3>🔮 המחזור הבא · <span dir="ltr">${cycleRange(nf.mk)}</span></h3>
     <div class="stats" style="margin-top:0">
