@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-q';
+const APP_VERSION = '2026.12.07-r';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1691,10 +1691,14 @@ function streakInfo(){
 }
 function safeTodayCard(){
   let s = null; try { s = safeToday(); } catch (e) {}
-  if (!s) return `<div class="card"><div style="font-weight:700">💚 מותר להוציא היום</div>
-    <div class="muted" style="font-size:13px;margin:6px 0 10px">כדי לחשב כמה מותר להוציא כל יום, צריך תקציב למחזור.</div>
-    <button class="btn" data-tab="budget">✨ לבניית תקציב</button>
-    <button class="btn ghost" data-act="afford" style="margin-top:8px">🤔 האם אני יכול להרשות לעצמי?</button></div>`;
+  if (!s) {
+    // יש תכנון אבל לא נשאר בו כסף להוצאות משתנות (הקבועות + קיזוז + חיסכון גדולים מההכנסה)
+    let mp = null; try { mp = state.plan ? monthPlan(monthKey(todayStr())) : null; } catch (e) {}
+    const noRoom = mp && Object.keys(state.budgets || {}).length;
+    return `<div class="card" style="${noRoom ? 'border:1px solid rgba(255,107,122,.4)' : ''}"><div style="font-weight:700">${noRoom ? '🛑 החודש לא נשאר כסף להוצאות משתנות' : '💚 מותר להוציא היום'}</div>
+    <div class="muted" style="font-size:13px;margin:6px 0 10px;line-height:1.6">${noRoom ? `ההכנסה במחזור (${fmt(mp.inc)}) הולכת כולה ל: קבועות ${fmt(mp.fixedSum)}${mp.payoff ? `, קיזוז מינוס ${fmt(mp.payoff)}` : ''}${mp.saving ? `, חיסכון ${fmt(mp.saving)}` : ''}${mp.short ? ` - <b style="color:var(--red)">וחסרים עוד ${fmt(mp.short)}</b>` : ''}.<br>כדי שיהיה סכום יומי, הקטן את הקיזוז או החיסכון בבונה התקציב.` : 'כדי לחשב כמה מותר להוציא כל יום, צריך תקציב למחזור.'}</div>
+    <button class="btn" data-${noRoom ? 'act="wizard"' : 'tab="budget"'}>✨ ${noRoom ? 'שינוי התקציב' : 'לבניית תקציב'}</button>
+    <button class="btn ghost" data-act="afford" style="margin-top:8px">🤔 האם אני יכול להרשות לעצמי?</button></div>`; }
   const k = streakInfo(), ok = s.todayLeft > 0, over = s.left <= 0, pct = s.perDay ? Math.min(s.spentToday / s.perDay * 100, 100) : 100;
   const badge = k.streak >= 14 ? '🏆' : k.streak >= 7 ? '🥇' : k.streak >= 3 ? '🥈' : '🔥';
   return `<div class="card" style="background:linear-gradient(135deg,${ok ? 'rgba(52,211,153,.14)' : 'rgba(255,107,122,.14)'},rgba(20,26,38,1) 70%)">
