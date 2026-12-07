@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-d';
+const APP_VERSION = '2026.12.07-e';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1146,7 +1146,12 @@ function fixedCycleItems(catsList, mk){
   const inCycle = day => { for (let d = a; d <= b; d = addDays(d, 1)) if (+d.slice(8, 10) === day) return d; return addDays(b, 0); };
   const items = {}, all = TX.filter(t => catsList.includes(t.cat) && t.amount < 0);
   // 1. בסיס: החיובים הקבועים של 45 הימים האחרונים (לא תלוי בתחילת המחזור)
-  const recent = all.filter(t => t.date <= today && t.date > addDays(today, -45) && !(t.date >= a && t.date <= b));
+  // לא חוזים קדימה: משיכות מזומן (גם אם סימנת אותן כשכירות) - הן חד-פעמיות,
+  // וקטגוריה שיש לה כבר הוצאה ידנית קבועה (למשל שכירות 5,300) - כדי לא לספור פעמיים
+  const WD = /משיכה מבנקט|כספומט|משיכת מזומן|\batm\b/i;
+  const manualCats = new Set(state.manual.filter(m => m.type === 'expense' && m.recurring).map(m => m.cat));
+  const recent = all.filter(t => t.date <= today && t.date > addDays(today, -45) && !(t.date >= a && t.date <= b)
+    && !WD.test(t.description + ' ' + (t.memo || '')) && !(manualCats.has(t.cat) && !t.manual));
   const last = {}; recent.forEach(t => { const k = keyOf(t); if (!last[k] || t.date > last[k].date) last[k] = t; });
   Object.entries(last).forEach(([k, L]) => {
     const rows = recent.filter(t => keyOf(t) === k && t.date >= addDays(L.date, -3) && t.date <= L.date);
