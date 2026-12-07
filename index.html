@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-b';
+const APP_VERSION = '2026.12.07-d';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -974,11 +974,14 @@ function monthPlan(mk){
   // משיכות מזומן מהבנק - לא מתוכננות מהמחזור הבא והלאה (אין תקציב "מזומן")
   const skip = c => FIXED_CATS.includes(c) || (c === 'מזומן' && mk > monthKey(todayStr()));
   const flexCats = Object.keys(state.budgets).filter(c => c !== 'בלתי צפוי' && !skip(c));
-  const flexBase = flexCats.reduce((s, c) => s + state.budgets[c], 0);
-  let f = flexBase > 0 ? Math.max(avail, 0) / flexBase : 0;
+  // קטגוריות שקבעת ידנית - נשארות בדיוק כמו שקבעת. השאר מותאמות למה שנשאר
+  const locked = new Set((p.locked || []).filter(c => flexCats.includes(c)));
+  const lockedSum = [...locked].reduce((s, c) => s + state.budgets[c], 0);
+  const flexBase = flexCats.filter(c => !locked.has(c)).reduce((s, c) => s + state.budgets[c], 0);
+  let f = flexBase > 0 ? Math.max(avail - lockedSum, 0) / flexBase : 0;
   if (f > 1 && extraTo !== 'budget') f = 1; // עודף לא מנפח את התקציב, אלא אם ביקשת
   const budgets = Object.fromEntries(Object.entries(state.budgets).filter(([c]) => !skip(c))
-    .map(([c, v]) => [c, c === 'בלתי צפוי' ? buf : Math.floor(v * f / 50) * 50]));
+    .map(([c, v]) => [c, c === 'בלתי צפוי' ? buf : locked.has(c) ? v : Math.floor(v * f / 50) * 50]));
   const used = Object.values(budgets).reduce((a, b) => a + b, 0);
   const surplus = Math.max(inc - fixedSum - sav - pay - used, 0);
   return {budgets, saving: sav, payoff: pay, surplus, inc, fixedSum, buf, short: avail < 0 ? -avail : 0};
@@ -1399,9 +1402,10 @@ function expenseForecastView(){
   </div>
   <div class="card">
     <h3>🛒 משתנות - לפי התקציב <a data-tab="budget">תקציב</a></h3>
-    ${Object.entries(f.B).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]).map(([c, v]) => fline(`${CATS[c]?.e || ''} ${esc(c)}`, fmt(v))).join('') || '<div class="muted">עוד לא נבנה תקציב</div>'}
-    ${f.pay ? fline('🔻 קיזוז מינוס', fmt(f.pay)) : ''}
-    ${f.sav ? fline('🐷 חיסכון מתוכנן', fmt(f.sav)) : ''}
+    ${Object.entries(f.B).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]).map(([c, v]) => c === 'בלתי צפוי' ? `<div data-act="wizard" style="cursor:pointer">${fline(`${CATS[c]?.e || ''} ${esc(c)} <span style="color:var(--accent2)">✎</span>`, fmt(v))}</div>` : `<div data-budget="${esc(c)}" style="cursor:pointer">${fline(`${CATS[c]?.e || ''} ${esc(c)} <span style="color:var(--accent2)">✎</span>`, fmt(v))}</div>`).join('') || '<div class="muted">עוד לא נבנה תקציב</div>'}
+    ${f.pay ? `<div data-act="wizard" style="cursor:pointer">${fline('🔻 קיזוז מינוס <span style="color:var(--accent2)">✎</span>', fmt(f.pay))}</div>` : ''}
+    ${f.sav ? `<div data-act="wizard" style="cursor:pointer">${fline('🐷 חיסכון מתוכנן <span style="color:var(--accent2)">✎</span>', fmt(f.sav))}</div>` : ''}
+    <div style="font-size:12px;color:var(--dim);margin-top:6px">✎ לחץ על שורה כדי לשנות. חיסכון, קיזוז וכרית - בבונה התקציב.</div>
     <div style="font-size:12.5px;color:var(--muted);margin-top:8px">הכנסות צפויות באותו מחזור: <b class="num pos">${fmt(f.inSum)}</b> · <a data-tab="income" style="color:var(--accent2);cursor:pointer">פירוט</a></div>
   </div>`;
 }
@@ -1735,7 +1739,7 @@ function sheetBudget(cat){
     <h2>${isNew ? 'תקציב חדש' : CATS[cat].e + ' ' + esc(cat)}</h2>
     <div class="muted">כמה אתה רוצה להוציא על זה בחודש?</div>
     ${isNew ? `<div class="catgrid">${options.map(c => `<button data-pickcat="${esc(c)}"><b>${CATS[c].e}</b>${esc(c)}</button>`).join('')}</div>` : ''}
-    <div class="field"><label>סכום חודשי (₪)</label><input id="bAmt" type="number" inputmode="numeric" value="${isNew ? '' : (state.budgets[cat] || '')}" placeholder="למשל 1500"></div>
+    <div class="field"><label>סכום חודשי (₪)</label><input id="bAmt" type="number" inputmode="numeric" value="${isNew ? '' : (monthBudgets(state.month)[cat] ?? state.budgets[cat] ?? '')}" placeholder="למשל 1500"></div>
     <div class="row2"><button class="btn" data-savebudget="${esc(cat)}">שמירה</button>
     ${!isNew && state.budgets[cat] ? `<button class="btn ghost" data-delbudget="${esc(cat)}" style="width:40%">מחיקה</button>` : ''}</div>`);
 }
@@ -1968,7 +1972,9 @@ document.addEventListener('click', e => {
     const cat = d.savebudget === '__new' ? pickedCat : d.savebudget, v = +$('bAmt').value;
     if (!cat) { toast('בחר קטגוריה'); return; }
     if (!v) { toast('הזן סכום'); return; }
-    state.budgets[cat] = v; LS.set('budgets', state.budgets); closeSheet(); render(); return;
+    state.budgets[cat] = v; LS.set('budgets', state.budgets);
+    if (state.plan) { state.plan.locked = [...new Set([...(state.plan.locked || []), cat])]; LS.set('plan', state.plan); }
+    closeSheet(); render(); return;
   }
   if (d.delbudget) { delete state.budgets[d.delbudget]; LS.set('budgets', state.budgets); closeSheet(); render(); return; }
   if (d.addgoal) { $('gSaved').value = (+$('gSaved').value || 0) + (+d.addgoal); return; }
@@ -2030,7 +2036,7 @@ document.addEventListener('click', e => {
     const r = state._plan; if (!r) return;
     // שומרים את התקציב המלא (לפי ההוצאות בפועל). בכל חודש הוא מוקטן אוטומטית לפי ההכנסה של אותו חודש
     state.budgets = Object.fromEntries([...r.flex.map(([c, v, a]) => [c, Math.ceil(a / 50) * 50]), ['בלתי צפוי', r.buffer]].filter(([, v]) => v > 0));
-    state.plan = {income: r.income, savingMode: $('sheet').dataset.wmode, saving: r.saving, bufPct: $('sheet').dataset.wbuf, payMode: $('sheet').dataset.wpay || 'none', payoff: r.payoff};
+    state.plan = {income: r.income, savingMode: $('sheet').dataset.wmode, saving: r.saving, bufPct: $('sheet').dataset.wbuf, payMode: $('sheet').dataset.wpay || 'none', payoff: r.payoff, locked: []};
     LS.set('budgets', state.budgets); LS.set('plan', state.plan);
     closeSheet(); render(); toast('התקציב הוגדר ✓');
   }
