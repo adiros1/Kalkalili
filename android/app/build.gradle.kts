@@ -49,4 +49,5 @@ dependencies {
     implementation("com.google.android.gms:play-services-location:21.3.0")
     // play-services pulls an old Fragment; ActivityResult APIs need 1.3+
     implementation("androidx.fragment:fragment-ktx:1.8.2")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 }

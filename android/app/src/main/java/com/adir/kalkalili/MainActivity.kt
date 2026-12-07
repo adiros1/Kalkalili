@@ -64,6 +64,13 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun geoState() = state()
         @JavascriptInterface fun setPlaces(json: String) { Geo.prefs(this@MainActivity).edit().putString("places", json).apply(); Geo.register(this@MainActivity) }
         @JavascriptInterface fun setStatus(json: String) { Geo.prefs(this@MainActivity).edit().putString("status", json).apply() }
+        // "המוח" לרקע: חיבור לגיליון, תקציבים, מיפוי עסקים לקטגוריות - מאפס את הספירה מהסנכרון האחרון
+        @JavascriptInterface fun setBrain(json: String) {
+            val p = Geo.prefs(this@MainActivity); val o = JSONObject(json); val e = p.edit()
+            p.all.keys.filter { it.startsWith("extra_") }.forEach { e.remove(it) }
+            e.putString("brain", json).putString("seen", o.optJSONArray("seen")?.toString() ?: "[]").putLong("lastSync", System.currentTimeMillis()).apply()
+            BudgetWidget.update(this@MainActivity); SyncWorker.schedule(this@MainActivity)
+        }
         @JavascriptInterface fun setEnabled(on: Boolean) {
             Geo.prefs(this@MainActivity).edit().putBoolean("enabled", on).apply()
             if (!on) { Geo.register(this@MainActivity); return }
@@ -76,6 +83,9 @@ class MainActivity : ComponentActivity() {
                 else if (!Geo.hasBackground(this@MainActivity)) askBackground()
                 else afterPermissions()
             }
+        }
+        @JavascriptInterface fun askNotify() = runOnUiThread {
+            if (Build.VERSION.SDK_INT >= 33 && !Geo.hasNotify(this@MainActivity)) askFg.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
         }
         @JavascriptInterface fun openSettings() = runOnUiThread {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
@@ -121,6 +131,7 @@ class MainActivity : ComponentActivity() {
             override fun handleOnBackPressed() { if (web.canGoBack()) web.goBack() else finish() }
         })
         if (savedInstanceState != null) web.restoreState(savedInstanceState) else web.loadUrl(home)
+        SyncWorker.schedule(this)
     }
 
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); web.saveState(outState) }

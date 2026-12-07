@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-o';
+const APP_VERSION = '2026.12.07-p';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1564,13 +1564,30 @@ function geoStatus(){
     saleYes: '🏷️ יש כאן סייל: {sale}. אם זה ברשימה שלך - זה הזמן.',
     saleNo: level === 'yellow' ? '🏷️ יש כאן סייל ({sale}) - רק אם זה משהו שבאמת תכננת.' : '🏷️ יש כאן סייל ({sale}), אבל סייל זה עדיין הוצאה. לא עכשיו 🙏'};
 }
+// מה שהרקע (התראות + ווידג'ט) צריך לדעת, מחושב פה פעם אחת בכל פתיחה
+function nativeBrain(){
+  const V = varLeft(), cur = V.cur, cf = cashflow(), today = todayStr();
+  const budgets = {}; V.cats.forEach(c => { if (V.B[c] > 0) budgets[c] = {b: V.B[c], spent: V.spent[c] || 0, e: CATS[c]?.e || '📌'}; });
+  const map = {}; TX.forEach(t => { map[t.description.trim()] = t.cat; });
+  const seen = (state.cache?.transactions || []).map(t => `${t.date}|${Math.round(t.amount * 100)}|${String(t.description || '').trim()}`);
+  const mp = monthPlan(cur), big = (cf.events || []).filter(e => e.amount <= -500 && e.date <= addDays(today, 16)).slice(0, 3);
+  const s = safeToday(), parts = [...big.map(e => `${fmt(-e.amount)} ${e.label} (${dm(e.date)})`), ...(mp.payoff ? [`${fmt(mp.payoff)} קיזוז מינוס`] : []), ...(mp.saving ? [`${fmt(mp.saving)} לחיסכון`] : [])];
+  const week = TX.filter(t => isVar(t) && t.date > addDays(today, -56) && t.date <= today).reduce((a, t) => a - t.amount, 0) / 8;
+  return {url: state.cfg?.url || '', token: state.cfg?.token || '', notify: geoCfg().smart !== false,
+    cycleStart: cycleStartDate(cur), cycleEnd: addDays(cycleStartDate(nextMonth(cur)), -1),
+    varLeft: Math.round(V.left), balance: cf.now, budgets, map, seen,
+    cardRx: CARD_CHARGE_RX.source, skipCats: [...FIXED_CATS, 'העברות', 'הכנסות', 'מזומן', 'הלוואות'],
+    paydayBody: (parts.length ? '📌 לפני שמוציאים: ' + parts.join(' · ') + '.' : '📌 זה הרגע לחלק את הכסף לפני שהוא מתפזר.') + (s ? ` ואז ~${fmt(s.perDay)} ליום למחייה.` : ''),
+    weekAvg: Math.round(week), weeklyTip: (INSIGHTS[0]?.tip || '').slice(0, 140)};
+}
 let _geoLast = '';
 function syncNative(force){
   if (!NATIVE() || !state.cache) return;
   try {
-    const st = JSON.stringify(geoStatus()), pl = JSON.stringify(geoPlaces()), key = st + pl;
+    const st = JSON.stringify(geoStatus()), pl = JSON.stringify(geoPlaces()), key = st + pl + (state.cache?.updated || '') + todayStr() + JSON.stringify(state.budgets);
     if (!force && key === _geoLast) return; _geoLast = key;
     KalkaliliNative.setStatus(st); KalkaliliNative.setPlaces(pl);
+    if (KalkaliliNative.setBrain) KalkaliliNative.setBrain(JSON.stringify(nativeBrain()));
   } catch (e) {}
 }
 window.onNativeGeo = st => { state.geoNative = st; if (sheetOpen() && $('sheet').dataset.geo) sheetGeo(); };
@@ -1578,7 +1595,14 @@ function sheetGeo(){
   const g = geoCfg(), native = NATIVE(), st = native ? (state.geoNative || KalkaliliNative.geoState()) : '';
   const S = state.cache ? geoStatus() : null, places = geoPlaces();
   const permMsg = {nofine: 'צריך לאשר גישה למיקום', nobg: 'צריך לאשר מיקום "כל הזמן" - אחרת ההתראה לא תגיע כשהאפליקציה סגורה', nonotify: 'צריך לאשר התראות', ok: ''}[st] || '';
-  const html = `<h2>📍 התראות קנייה חכמה</h2>
+  const smartOn = g.smart !== false, brainOk = native && !!KalkaliliNative.setBrain;
+  const html = `<h2>🔔 התראות חכמות</h2>
+    ${native ? `<div class="card" style="background:var(--card2);margin-bottom:14px">
+      <div style="font-weight:700">📊 חריגות, יום משכורת וסיכום שבועי</div>
+      <div class="muted" style="font-size:13px;line-height:1.6;margin:6px 0 10px">${brainOk ? 'בודק ברקע כל ~3 שעות אם נכנסו תנועות חדשות: התראה כשעוברים 80%/100% מתקציב קטגוריה, כשנכנסת הכנסה (עם החלוקה המומלצת), וסיכום ביום ראשון בבוקר. בלילה (23:00-8:00) שקט.' : 'צריך לעדכן את האפליקציה (APK) כדי להפעיל.'}</div>
+      ${brainOk ? `<button class="btn ${smartOn ? 'ghost' : ''}" data-geo="smart">${smartOn ? '🔕 כיבוי' : '🔔 הפעלה'}</button>` : ''}
+      <div style="font-size:12px;color:var(--dim);margin-top:8px">📱 ווידג'ט: לחיצה ארוכה על מסך הבית ← ווידג'טים ← כלכלילי.</div></div>` : ''}
+    <div style="font-weight:700;font-size:15px;margin:6px 0 4px">📍 קנייה חכמה לפי מיקום</div>
     <div class="muted" style="line-height:1.6;margin-bottom:12px">כשאתה נמצא בקניון או במקום שסימנת (כ-2 דקות, לא סתם נסיעה לידו), תקבל התראה לפי המצב הכלכלי שלך באותו רגע. מקסימום התראה אחת למקום ב-8 שעות.</div>
     ${!native ? `<div class="card" style="background:var(--card2)">זמין רק באפליקציית האנדרואיד (APK) של כלכלילי.</div>` : `
     <button class="btn ${g.enabled ? 'ghost' : ''}" data-geo="toggle">${g.enabled ? '🔕 כיבוי ההתראות' : '🔔 הפעלת ההתראות'}</button>
@@ -1618,6 +1642,7 @@ function sheetGeoAdd(lat, lng){
 function geoClick(el, d){
   const g = geoCfg();
   if (d.geo === 'open') { sheetGeo(); return true; }
+  if (d.geo === 'smart') { g.smart = g.smart === false; LS.set('geo', g); syncNative(true); if (NATIVE() && g.smart !== false && KalkaliliNative.askNotify) KalkaliliNative.askNotify(); toast(g.smart !== false ? 'התראות חכמות הופעלו' : 'התראות חכמות כובו'); sheetGeo(); return true; }
   if (d.geo === 'toggle') { g.enabled = !g.enabled; LS.set('geo', g); syncNative(true); if (NATIVE()) KalkaliliNative.setEnabled(g.enabled); sheetGeo(); return true; }
   if (d.geo === 'perm') { if (state.geoNative === 'nobg' || KalkaliliNative.geoState() === 'nobg') KalkaliliNative.openSettings(); else KalkaliliNative.setEnabled(true); return true; }
   if (d.geo === 'test') { const p = geoPlaces()[0] || {id: 'test', name: 'קניון לדוגמה'}; syncNative(true); KalkaliliNative.testNotify(JSON.stringify(p)); toast('נשלחה התראת ניסיון'); return true; }
@@ -2237,7 +2262,7 @@ function sheetSettings(){
       <input id="cycleIn" type="number" inputmode="numeric" min="1" max="28" value="${CS()}" style="width:64px;background:var(--card2);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:8px;text-align:center;font-size:15px"></div>
     <button class="btn" style="margin-top:10px" data-act="setbal">🏦 הזנת יתרת עו"ש${state.balance ? ` (עכשיו: ${(state.balance.amount < 0 ? '-' : '') + fmt(state.balance.amount)})` : ''}</button>
     ${IN_APP ? `<a class="btn ghost" style="margin-top:10px;display:block;text-align:center;text-decoration:none" href="https://github.com/adiros1/Kalkalili/releases/latest">📲 עדכון אפליקציית האנדרואיד (גרסה ${nativeVer()})</a>` : ''}
-    <button class="btn ghost" style="margin-top:10px" data-geo="open">📍 התראות קנייה חכמה לפי מיקום</button>
+    <button class="btn ghost" style="margin-top:10px" data-geo="open">🔔 התראות חכמות וקנייה לפי מיקום</button>
     <button class="btn ghost" style="margin-top:10px" data-act="backup">📤 גיבוי הגדרות (להעברה לטלפון/אפליקציה אחרת)</button>
     <button class="btn ghost" style="margin-top:10px" data-act="restore">📥 שחזור מגיבוי</button>
     <button class="btn ghost" style="margin-top:10px" data-act="forceupdate">🔄 בדיקת עדכונים <span style="color:var(--dim);font-size:12px">(גרסה ${APP_VERSION})</span></button>
