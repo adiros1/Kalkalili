@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-n';
+const APP_VERSION = '2026.12.07-o';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -499,7 +499,7 @@ function viewHome(){
     <div style="color:var(--muted);font-size:13.5px;margin:4px 0 12px">צפויה החודש הכנסה רגילה של <span class="num">${fmt(state.regInc?.amount ?? state.plan.income)}</span>, או שמשהו שונה?</div>
     <div class="row2" style="margin:0"><button class="btn" data-act="incnormal">כרגיל ✓</button><button class="btn ghost" data-act="monthinc">שונה החודש</button></div>
   </div>` : ''}
-  ${mk === monthKey(todayStr()) ? balanceCard() + coachCard() + milestonesCard() : ''}
+  ${mk === monthKey(todayStr()) ? safeTodayCard() + balanceCard() + coachCard() + milestonesCard() : ''}
   <div class="card hero">
     <div class="k">הוצאות שעשית ב${HEB_MONTHS[+mk.slice(5) - 1]}${mk === monthKey(todayStr()) ? ' עד היום' : ''}</div>
     <div class="big num">${fmt(exp)}</div>
@@ -1641,6 +1641,139 @@ function geoClick(el, d){
   return false;
 }
 
+// ---------- מאמן יומי: מותר להוציא היום, האם אני יכול להרשות, רצף, דפוסים, מנויים, סופר, ריבית ----------
+const isVar = t => t.amount < 0 && !FIXED_CATS.includes(t.cat) && !['העברות', 'הכנסות', 'הלוואות', 'מזומן'].includes(t.cat);
+function varLeft(){
+  const cur = monthKey(todayStr()), B = monthBudgets(cur), spent = Object.fromEntries(byCat(inMonth(cur)));
+  const cats = Object.keys(B).filter(c => !FIXED_CATS.includes(c) && c !== 'בלתי צפוי' && c !== 'מזומן');
+  const budget = cats.reduce((s, c) => s + B[c], 0), used = cats.reduce((s, c) => s + (spent[c] || 0), 0);
+  return {cur, B, spent, cats, budget, used, left: budget - used};
+}
+function safeToday(){
+  const today = todayStr(), V = varLeft(); if (!V.budget) return null;
+  const end = addDays(cycleStartDate(nextMonth(V.cur)), -1);
+  const daysLeft = Math.max(Math.round((new Date(end) - new Date(today)) / 864e5) + 1, 1);
+  const spentToday = inMonth(V.cur).filter(t => t.date === today && isVar(t)).reduce((s, t) => s - t.amount, 0);
+  const perDay = Math.max(V.left + spentToday, 0) / daysLeft, todayLeft = perDay - spentToday;
+  return {perDay, todayLeft, spentToday, daysLeft, left: V.left, budget: V.budget, end};
+}
+function streakInfo(){
+  // ימים בלי הוצאות משתנות (לפי תאריך העסקה). היום לא נספר - הנתונים מגיעים בסנכרון של הערב
+  const today = todayStr(), cur = monthKey(today), start = cycleStartDate(cur), days = new Set(TX.filter(isVar).map(t => t.date));
+  let streak = 0, d = addDays(today, -1); while (d >= start && !days.has(d)) { streak++; d = addDays(d, -1); }
+  let count = 0, best = 0, run = 0; for (let x = start; x < today; x = addDays(x, 1)) { if (days.has(x)) run = 0; else { count++; run++; best = Math.max(best, run); } }
+  return {streak, count, best};
+}
+function safeTodayCard(){
+  const s = safeToday(); if (!s) return '';
+  const k = streakInfo(), ok = s.todayLeft > 0, over = s.left <= 0, pct = s.perDay ? Math.min(s.spentToday / s.perDay * 100, 100) : 100;
+  const badge = k.streak >= 14 ? '🏆' : k.streak >= 7 ? '🥇' : k.streak >= 3 ? '🥈' : '🔥';
+  return `<div class="card" style="background:linear-gradient(135deg,${ok ? 'rgba(52,211,153,.14)' : 'rgba(255,107,122,.14)'},rgba(20,26,38,1) 70%)">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+      <div><div style="font-size:13px;color:var(--muted)">${over ? '🛑 התקציב המשתנה של המחזור נגמר' : ok ? '💚 מותר להוציא היום' : '🛑 היום כבר עברת את המכסה'}</div>
+        <div class="num" style="font-size:34px;font-weight:800;color:${ok ? 'var(--green)' : 'var(--red)'};line-height:1.2">${over ? '₪0' : ok ? fmt(s.todayLeft) : fmt(0)}</div>
+        <div style="font-size:12px;color:var(--dim)">${over ? `חרגת ב-${fmt(-s.left)} · עוד ${s.daysLeft} ימים עד ${dm(s.end)} - רק הכרחי` : `${fmt(s.perDay)} ליום · ${s.daysLeft} ימים עד ${dm(s.end)}${s.spentToday ? ` · הוצאת היום ${fmt(s.spentToday)}` : ''}`}</div></div>
+      <div style="text-align:center;flex:none;background:var(--card2);border-radius:14px;padding:8px 10px"><div style="font-size:20px">${badge}</div>
+        <div class="num" style="font-weight:800">${k.streak}</div><div style="font-size:10.5px;color:var(--muted)">ימים בלי<br>הוצאות</div></div>
+    </div>
+    <div class="bar" style="height:6px;margin-top:10px"><div style="width:${pct}%;background:${ok ? 'var(--green)' : 'var(--red)'}"></div></div>
+    <div style="font-size:11.5px;color:var(--dim);margin-top:6px">🔥 החודש: ${k.count} ימים בלי הוצאות · שיא: ${k.best}${k.streak >= 1 && k.streak < 3 ? ` · עוד ${3 - k.streak} לתג 🥈` : k.streak >= 3 && k.streak < 7 ? ` · עוד ${7 - k.streak} לתג 🥇` : ''}</div>
+    <button class="btn ghost" data-act="afford" style="margin-top:10px">🤔 האם אני יכול להרשות לעצמי?</button>
+  </div>`;
+}
+function sheetAfford(){
+  const V = varLeft(), cats = V.cats.filter(c => V.B[c] > 0).sort((a, b) => V.B[b] - V.B[a]).slice(0, 8);
+  openSheet(`<h2>🤔 האם אני יכול להרשות לעצמי?</h2>
+    <div class="field"><input id="afAmt" type="number" inputmode="numeric" placeholder="כמה זה עולה? למשל 600"></div>
+    <div style="font-size:13px;color:var(--muted);margin:10px 0 6px">מאיזו קטגוריה?</div>
+    <div class="chips" style="flex-wrap:wrap">${cats.map((c, i) => `<button class="chip ${i === 0 ? 'on' : ''}" data-afcat="${esc(c)}">${CATS[c]?.e || ''} ${esc(c)}</button>`).join('')}</div>
+    <div id="afRes" style="margin-top:14px"></div>`);
+  $('sheet').dataset.afcat = cats[0] || '';
+  $('afAmt').addEventListener('input', affordCalc); $('afAmt').focus();
+}
+function affordCalc(){
+  const amt = +$('afAmt').value || 0, cat = $('sheet').dataset.afcat; if (!amt) { $('afRes').innerHTML = ''; return; }
+  const V = varLeft(), s = safeToday(), cf = cashflow(), lim = state.limits?.bank || 0;
+  const catLeft = (V.B[cat] || 0) - (V.spent[cat] || 0), catAfter = catLeft - amt, allAfter = V.left - amt;
+  const minAfter = cf.now !== null ? cf.min.bal - amt : null, perDayAfter = Math.max(allAfter, 0) / (s?.daysLeft || 1);
+  const r = regularIncomeStatus(), next = r && !r.received ? r.date : null;
+  let lvl = 'green', title = '✅ כן, זה בתוך התקציב', tip = `אחרי הקנייה יישארו ${fmt(catAfter)} ב${cat}.`;
+  if (catAfter < 0 && allAfter >= 0) { lvl = 'yellow'; title = '🟡 אפשר - אבל על חשבון קטגוריה אחרת'; tip = `תחרוג ב-${fmt(-catAfter)} ב${cat}. בסך הכול יישארו ${fmt(allAfter)} (${fmt(perDayAfter)} ליום).`; }
+  if (allAfter < 0 || (minAfter !== null && lim && minAfter < -lim)) { lvl = 'red'; title = '🛑 לא עכשיו';
+    tip = allAfter < 0 ? `זה יעבור את כל התקציב המשתנה ב-${fmt(-allAfter)}.` : `העו"ש ירד עד ${sfmt(minAfter)} - מעבר למסגרת (${fmt(lim)}).`; }
+  const col = {green: 'var(--green)', yellow: 'var(--amber)', red: 'var(--red)'}[lvl];
+  $('afRes').innerHTML = `<div style="background:var(--card2);border-radius:14px;padding:14px;border-right:4px solid ${col}">
+    <div style="font-weight:800;font-size:16px">${title}</div>
+    <div style="font-size:13.5px;margin-top:6px;line-height:1.6">${tip}</div>
+    ${minAfter !== null ? `<div style="font-size:12.5px;color:var(--muted);margin-top:6px">הנקודה הנמוכה בעו"ש: ${sfmt(cf.min.bal)} ← ${sfmt(minAfter)}</div>` : ''}
+    ${lvl !== 'green' && next ? `<div style="font-size:12.5px;color:var(--accent2);margin-top:6px">💡 אם זה יכול לחכות - ב-${dm(next)} נכנסת ההכנסה הקבועה.</div>` : ''}
+    ${lvl !== 'green' && amt >= 300 ? `<div style="font-size:12.5px;color:var(--muted);margin-top:4px">פריסה ל-3 תשלומים: ${fmt(amt / 3)} בחודש - רק אם אין ריבית.</div>` : ''}
+  </div>`;
+}
+// עלות המינוס (הערכה לפי ריבית שנתית, ברירת מחדל 12%)
+function interestCard(){
+  const cf = cashflow(); if (cf.now === null || cf.min.bal >= 0) return '';
+  const rate = (state.limits?.rate || 12) / 100;
+  let bal = cf.now, prev = todayStr(), cost = 0;
+  [...cf.events, {date: cf.horizon, amount: 0}].forEach(e => { const d = Math.max((new Date(e.date) - new Date(prev)) / 864e5, 0); if (bal < 0) cost += -bal * rate / 365 * d; bal += e.amount; prev = e.date; });
+  const avgNeg = cost / (rate / 365) / 30, save1k = Math.min(1000, avgNeg) * rate / 12;
+  return `<div class="card"><h3>💸 כמה עולה לך המינוס</h3>
+    <div style="display:flex;align-items:baseline;gap:8px"><b class="num" style="font-size:26px;color:var(--red)">~${fmt(cost)}</b><span class="muted">ריבית ב-30 הימים הקרובים</span></div>
+    <div style="font-size:13px;color:var(--muted);margin-top:6px;line-height:1.6">ממוצע מינוס של ~${fmt(avgNeg)} בריבית משוערת של ${Math.round(rate * 100)}% בשנה = ~${fmt(cost * 12)} בשנה שהולכים לבנק.<br>
+    כל ₪1,000 שתקזז חוסכים ~${fmt(save1k)} בחודש. <span style="color:var(--dim)">(הריבית בפועל - בדף החשבון בבנק)</span></div></div>`;
+}
+// שומר המנויים: התייקרות, חיוב כפול, וכמה זה בשנה
+function subsCard(){
+  const today = todayStr(), list = TX.filter(t => t.amount < 0 && ['מנויים', 'תקשורת'].includes(t.cat) && t.date > addDays(today, -100));
+  const g = {}; list.forEach(t => { const k = t.description.trim(); (g[k] = g[k] || []).push(t); });
+  const subs = Object.entries(g).map(([name, ts]) => { ts.sort((a, b) => a.date.localeCompare(b.date)); const last = ts[ts.length - 1], prev = ts[ts.length - 2];
+    const dup = ts.filter(t => monthKey(t.date) === monthKey(last.date)).length > 1;
+    const up = prev && -last.amount > -prev.amount * 1.03 && -last.amount - -prev.amount >= 2 ? {from: -prev.amount, to: -last.amount} : null;
+    return {name, cat: last.cat, amt: -last.amount, up, dup}; }).sort((a, b) => b.amt - a.amt);
+  if (!subs.length) return '';
+  const total = subs.reduce((s, x) => s + x.amt, 0), flags = subs.filter(x => x.up || x.dup);
+  return `<div class="card"><h3>🛡️ שומר המנויים <span class="num" style="color:var(--text)">${fmt(total)}/חודש</span></h3>
+    <div style="font-size:12.5px;color:var(--muted);margin:-4px 0 8px">= ${fmt(total * 12)} בשנה${flags.length ? ` · <b style="color:var(--amber)">${flags.length} לבדיקה</b>` : ''}</div>
+    ${subs.map(x => `<div class="kv"><span>${CATS[x.cat]?.e || ''} ${esc(x.name)}${x.up ? `<div style="font-size:12px;color:var(--amber)">⬆️ התייקר מ-${fmt(x.from)} ל-${fmt(x.to)}</div>` : ''}${x.dup ? `<div style="font-size:12px;color:var(--red)">⚠️ חויב יותר מפעם אחת בחודש</div>` : ''}</span><b class="num">${fmt(x.amt)}</b></div>`).join('')}
+    <div style="font-size:12px;color:var(--dim);margin-top:8px">💡 מנוי שלא השתמשת בו החודש? כל ביטול = ×12 בשנה.</div></div>`;
+}
+// איפה הסופר "זול" לך - לפי הקניות שלך
+const CHAINS = [['רמי לוי', /רמי לוי/], ['אושר עד', /אושר עד/], ['ויקטורי', /ויקטורי/], ['יוחננוף', /יוחננוף/], ['שופרסל', /שופרסל|shufersal/i], ['קרפור', /קרפור|carrefour|יינות ביתן/i], ['AM:PM', /am:?pm|אם פם/i], ['טיב טעם', /טיב טעם/], ['חצי חינם', /חצי חינם/], ['מגה/סיטי', /מגה|city|סיטי/i]];
+const CHEAP = ['רמי לוי', 'אושר עד', 'ויקטורי', 'יוחננוף', 'חצי חינם'], PRICEY = ['שופרסל', 'קרפור', 'AM:PM', 'טיב טעם', 'מגה/סיטי'];
+const chainDot = c => CHEAP.includes(c) ? '🟢' : PRICEY.includes(c) ? '🟠' : '⚪', chainCol = c => CHEAP.includes(c) ? VIZ[2] : PRICEY.includes(c) ? VIZ[1] : '#5E6880';
+function superCard(){
+  const today = todayStr(), list = TX.filter(t => t.amount < 0 && t.cat === 'סופר' && t.date > addDays(today, -90));
+  if (list.length < 3) return '';
+  const g = {}; list.forEach(t => { const ch = (CHAINS.find(([, re]) => re.test(t.description)) || [t.description.trim().split(/\s+/).slice(0, 2).join(' ')])[0]; const x = g[ch] = g[ch] || {ch, n: 0, sum: 0}; x.n++; x.sum -= t.amount; });
+  const rows = Object.values(g).sort((a, b) => b.sum - a.sum), total = rows.reduce((s, x) => s + x.sum, 0), max = rows[0].sum;
+  const pricey = rows.filter(r => PRICEY.includes(r.ch)).reduce((s, x) => s + x.sum, 0), save = Math.round(pricey * 0.15 / 3 / 10) * 10;
+  return `<div class="card"><h3>🛒 הסופר שלך · 90 יום <span class="num" style="color:var(--text)">${fmt(total / 3)}/חודש</span></h3>
+    ${rows.slice(0, 6).map(r => `<div style="padding:5px 0"><div style="display:flex;justify-content:space-between;font-size:13.5px"><span>${chainDot(r.ch)} ${esc(r.ch)} <span style="color:var(--dim);font-size:12px">· ${r.n} קניות · ממוצע ${fmt(r.sum / r.n)}</span></span><b class="num">${fmt(r.sum)}</b></div>
+      <div class="bar" style="height:5px;margin-top:4px"><div style="width:${r.sum / max * 100}%;background:${chainCol(r.ch)}"></div></div></div>`).join('')}
+    ${save >= 30 ? `<div style="font-size:13px;margin-top:10px;line-height:1.6">💡 ${fmt(pricey / 3)} בחודש הולכים לרשתות היקרות (🟠). להעביר את הקנייה הגדולה לרשת זולה (🟢) = חיסכון של ~<b style="color:var(--green)">${fmt(save)} בחודש</b>.</div>` : '<div style="font-size:13px;color:var(--green);margin-top:8px">👌 רוב הקניות שלך כבר ברשתות זולות.</div>'}
+    <div class="vleg"><span>🟢 רשת זולה</span><span>🟠 רשת יקרה</span><span>⚪ לא מסווג</span></div></div>`;
+}
+// דפוסים בהוצאות - מתי ואיך אתה מוציא
+function patternsCard(){
+  const today = todayStr(), list = TX.filter(t => isVar(t) && t.date > addDays(today, -60) && t.date <= today); if (list.length < 15) return '';
+  const DN = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'], wd = new Array(7).fill(0);
+  list.forEach(t => wd[new Date(t.date + 'T12:00:00').getDay()] -= t.amount);
+  const avg = wd.reduce((a, b) => a + b, 0) / 7, topD = wd.indexOf(Math.max(...wd)), out = [];
+  if (wd[topD] > avg * 1.5) out.push(`📅 ביום <b>${DN[topD]}</b> אתה מוציא פי ${(wd[topD] / avg).toFixed(1)} מהממוצע. שווה לתכנן מראש מה קונים ביום הזה.`);
+  const del = list.filter(t => /wolt|וולט|תן ביס|10bis|משלוח|cibus|סיבוס/i.test(t.description)), delSum = del.reduce((s, t) => s - t.amount, 0);
+  if (del.length >= 4) out.push(`🛵 ${del.length} משלוחים בחודשיים (${fmt(delSum / 2)} בחודש). כל משלוח בממוצע ${fmt(delSum / del.length)} - בישול פעמיים בשבוע במקום = ~${fmt(delSum / del.length * 8 * 0.6)} חיסכון בחודש.`);
+  const small = list.filter(t => -t.amount < 40); if (small.length >= 12) out.push(`☕ ${small.length} קניות קטנות (מתחת ל-₪40) שהצטברו ל-${fmt(small.reduce((s, t) => s - t.amount, 0))}. הן מרגישות "כלום" - אבל ביחד הן קטגוריה שלמה.`);
+  const r = regularIncomeStatus(); if (r && r.received) { const d0 = r.date, after = list.filter(t => t.date >= d0 && t.date <= addDays(d0, 2)).reduce((s, t) => s - t.amount, 0), perDay = list.reduce((s, t) => s - t.amount, 0) / 60;
+    if (after / 3 > perDay * 1.7) out.push(`💰 ב-3 הימים אחרי שההכנסה נכנסת אתה מוציא פי ${(after / 3 / perDay).toFixed(1)} מיום רגיל. טיפ: להעביר קודם לחיסכון/קיזוז, ורק אז להוציא.`); }
+  const we = wd[5] + wd[6]; if (we > (avg * 7) * 0.45) out.push(`🎉 ${Math.round(we / (avg * 7) * 100)}% מההוצאות המשתנות שלך בסופ"ש (שישי-שבת).`);
+  if (!out.length) return '';
+  const mx = Math.max(...wd);
+  return `<div class="card"><h3>🔍 הדפוסים שלך · 60 יום</h3>
+    <svg viewBox="0 0 280 70" width="100%" class="viz" style="display:block;margin-bottom:6px">${wd.map((v, i) => { const h = mx ? v / mx * 48 : 0, x = 250 - i * 38;
+      return `<path d="M${x},58V${58 - h + 4}q0,-4 4,-4h14q4,0 4,4V58Z" fill="${i === topD ? VIZ[1] : VIZ[0]}" data-tip="${DN[i]}: ${fmt(v)}"/><text x="${x + 11}" y="69" text-anchor="middle" fill="#8B96AD" font-size="9">${DN[i].slice(0, 2)}'</text>`; }).join('')}</svg>
+    ${out.map(o => `<div style="font-size:13.5px;line-height:1.6;padding:7px 0;border-top:1px solid var(--line)">${o}</div>`).join('')}</div>`;
+}
+
 function viewSummary(){
   const today = todayStr(), cur = monthKey(today), cf = cashflow(), cb = cashBox(), h = healthScore(insights());
   const curList = inMonth(cur), inNow = sumInc(curList), outNow = sumExp(curList);
@@ -1678,7 +1811,11 @@ function viewSummary(){
     </div>${balanceSpark(cf)}`}
   </div>
   ${depositCard()}
+  ${interestCard()}
   ${topSpendCard()}
+  ${patternsCard()}
+  ${superCard()}
+  ${subsCard()}
   ${historyChart()}
   <div class="card">
     <h3>🔮 המחזור הבא · <span dir="ltr">${cycleRange(nf.mk)}</span></h3>
@@ -2190,9 +2327,10 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
+  if (d.afcat) { $('sheet').dataset.afcat = d.afcat; $('sheet').querySelectorAll('[data-afcat]').forEach(b => b.classList.toggle('on', b === el)); affordCalc(); return; }
   if ((d.geo || d.geosale || d.geodel || d.gsdays || d.garad) && geoClick(el, d)) return;
   if (d.tab) { goTab(d.tab); return; }
   if (d.go) { if (d.sub) state.expTab = d.sub; goTab(d.go); return; }
@@ -2319,6 +2457,7 @@ document.addEventListener('click', e => {
   if (a === 'wizard') sheetWizard();
   if (a === 'setbal') sheetBalance();
   if (a === 'setlimits') sheetLimits();
+  if (a === 'afford') { sheetAfford(); return; }
   if (a === 'backup') {
     // כל ההגדרות (בלי מטמון התנועות - הוא נטען מחדש מהגיליון)
     const data = {};
