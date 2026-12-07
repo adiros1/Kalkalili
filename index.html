@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-s';
+const APP_VERSION = '2026.12.07-t';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -2105,10 +2105,13 @@ function sheetWizard(){
     </div>
     <div class="field" id="wPayBox" style="display:${pay === 'custom' ? 'block' : 'none'}"><input id="wPayCustom" type="number" inputmode="numeric" value="${p.payoff || ''}" placeholder="כמה לקזז מהמינוס בחודש"></div>` : ''}
     <div style="font-size:13px;color:var(--muted);margin:12px 0 8px">📅 החיסכון והקיזוז מתחילים</div>
-    <div class="chips">${[['now', 'מהמחזור הנוכחי'], ['next', `מהמחזור הבא (${dm(cycleStartDate(nextMonth(monthKey(todayStr()))))})`]].map(([k, l]) => `<button class="chip ${(p.from && p.from > monthKey(todayStr()) ? 'next' : 'now') === k ? 'on' : ''}" data-wfrom="${k}">${l}</button>`).join('')}</div>
+    <div class="chips" style="flex-wrap:wrap">${(() => { const c0 = monthKey(todayStr()), a1 = nextMonth(c0), a2 = nextMonth(a1), sel = !p.from || p.from <= c0 ? 'now' : p.from >= a2 ? 'next2' : 'next';
+      return [['now', 'עכשיו'], ['next', `מ-${dm(cycleStartDate(a1))}`], ['next2', `מ-${dm(cycleStartDate(a2))}`]].map(([k, l]) => `<button class="chip ${sel === k ? 'on' : ''}" data-wfrom="${k}">${l}</button>`).join(''); })()}</div>
     <div id="wResult"></div>`);
   $('sheet').dataset.wmode = mode; $('sheet').dataset.wbuf = buf; $('sheet').dataset.wpay = pay;
-  $('sheet').dataset.wfrom = p.from && p.from > monthKey(todayStr()) ? 'next' : 'now';
+  const cur0 = monthKey(todayStr()), n1 = nextMonth(cur0), n2 = nextMonth(n1);
+  const fromSel = !p.from || p.from <= cur0 ? 'now' : p.from >= n2 ? 'next2' : 'next';
+  $('sheet').dataset.wfrom = fromSel;
   wizardCalc();
 }
 function wizardCalc(){
@@ -2574,7 +2577,7 @@ document.addEventListener('click', e => {
     // שומרים את התקציב המלא (לפי ההוצאות בפועל). בכל חודש הוא מוקטן אוטומטית לפי ההכנסה של אותו חודש
     state.budgets = Object.fromEntries([...r.flex.map(([c, v, a]) => [c, Math.ceil(a / 50) * 50]), ['בלתי צפוי', r.buffer]].filter(([, v]) => v > 0));
     state.plan = {income: r.income, savingMode: $('sheet').dataset.wmode, saving: r.saving, bufPct: $('sheet').dataset.wbuf, payMode: $('sheet').dataset.wpay || 'none', payoff: r.payoff, locked: [],
-      from: $('sheet').dataset.wfrom === 'next' ? nextMonth(monthKey(todayStr())) : null};
+      from: {next: nextMonth(monthKey(todayStr())), next2: nextMonth(nextMonth(monthKey(todayStr())))}[$('sheet').dataset.wfrom] || null};
     LS.set('budgets', state.budgets); LS.set('plan', state.plan);
     closeSheet(); render(); toast('התקציב הוגדר ✓');
   }
