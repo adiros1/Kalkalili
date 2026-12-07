@@ -154,7 +154,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-f';
+const APP_VERSION = '2026.12.07-g';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1158,7 +1158,9 @@ function fixedCycleItems(catsList, mk){
   const howOf = t => t.manual ? 'מזומן' : t.isBank ? 'עו"ש' : 'כרטיס ••' + String(t.account).slice(-4);
   // היום בחודש -> התאריך שלו בתוך המחזור המבוקש
   const inCycle = day => { for (let d = a; d <= b; d = addDays(d, 1)) if (+d.slice(8, 10) === day) return d; return addDays(b, 0); };
-  const items = {}, all = TX.filter(t => catsList.includes(t.cat) && t.amount < 0);
+  // בכרטיס אשראי קובע תאריך החיוב (למשל הלוואה בכרטיס שנלקחה ב-6/12 ויורדת רק ב-10/1)
+  const items = {}, all = TX.filter(t => catsList.includes(t.cat) && t.amount < 0)
+    .map(t => (!t.isBank && !t.manual && t.chargeDate && t.chargeDate !== t.date) ? {...t, date: t.chargeDate} : t);
   // 1. בסיס: החיובים הקבועים של 45 הימים האחרונים (לא תלוי בתחילת המחזור)
   // לא חוזים קדימה: משיכות מזומן (גם אם סימנת אותן כשכירות) - הן חד-פעמיות,
   // וקטגוריה שיש לה כבר הוצאה ידנית קבועה (למשל שכירות 5,300) - כדי לא לספור פעמיים
