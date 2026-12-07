@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-m';
+const APP_VERSION = '2026.12.07-n';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -459,6 +459,24 @@ function staleCard(){
       <button class="chip" data-mutestale="${esc(a)}" data-mdate="${d}" style="flex:none">🔕 השתק עד שימוש הבא</button></div>`).join('')}
   </div>`;
 }
+// עדכון לאפליקציית האנדרואיד: בודק את הגרסה האחרונה ב-GitHub
+const IN_APP = /KalkaliliApp/.test(navigator.userAgent);
+function nativeVer(){ try { return window.KalkaliliNative ? (KalkaliliNative.version ? KalkaliliNative.version() : 6) : 1; } catch (e) { return 1; } }
+async function checkApkUpdate(){
+  if (!IN_APP || state.apkLatest) return;
+  try {
+    const r = await fetch('https://api.github.com/repos/adiros1/Kalkalili/releases/latest', {cache: 'no-store'}).then(x => x.json());
+    const n = +(String(r.tag_name || '').match(/apk-v(\d+)/) || [])[1], a = (r.assets || []).find(x => /\.apk$/.test(x.name));
+    if (n && a) { state.apkLatest = {n, url: a.browser_download_url}; if (n > nativeVer()) render(); }
+  } catch (e) {}
+}
+function apkUpdateCard(){
+  const L = state.apkLatest; if (!IN_APP || !L || L.n <= nativeVer()) return '';
+  return `<div class="card" style="border:1px solid #7C5CFF66;background:linear-gradient(135deg,rgba(124,92,255,.16),rgba(61,165,255,.1))">
+    <div style="font-weight:700">📲 גרסה חדשה של האפליקציה</div>
+    <div style="font-size:13px;color:var(--muted);margin-top:6px;line-height:1.6">לחץ להורדה, ואז פתח את הקובץ ← <b>עדכון</b>. ההגדרות והנתונים נשמרים.</div>
+    <a href="${L.url}" class="btn" style="display:block;text-align:center;margin-top:10px;text-decoration:none">⬇️ הורדת עדכון</a></div>`;
+}
 function viewHome(){
   const mk = state.month, list = inMonth(mk), prevList = inMonth(prevMonth(mk));
   const exp = sumExp(list), inc = sumInc(list), net = inc - exp;
@@ -474,6 +492,7 @@ function viewHome(){
 
   const askInc = state.plan && mk === monthKey(todayStr()) && !state.monthInc[mk];
   return `
+  ${apkUpdateCard()}
   ${isCur ? staleCard() : ''}
   ${askInc ? `<div class="card" style="border:1px solid #7C5CFF55">
     <div style="font-weight:700;font-size:15.5px">📅 חודש חדש - ${monthLabel(mk)}</div>
@@ -2080,6 +2099,7 @@ function sheetSettings(){
     <div class="kv"><span>החודש התקציבי מתחיל ב-<div class="muted">ביום הזה התקציב מתאפס (למשל כשהחיובים יורדים)</div></span>
       <input id="cycleIn" type="number" inputmode="numeric" min="1" max="28" value="${CS()}" style="width:64px;background:var(--card2);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:8px;text-align:center;font-size:15px"></div>
     <button class="btn" style="margin-top:10px" data-act="setbal">🏦 הזנת יתרת עו"ש${state.balance ? ` (עכשיו: ${(state.balance.amount < 0 ? '-' : '') + fmt(state.balance.amount)})` : ''}</button>
+    ${IN_APP ? `<a class="btn ghost" style="margin-top:10px;display:block;text-align:center;text-decoration:none" href="https://github.com/adiros1/Kalkalili/releases/latest">📲 עדכון אפליקציית האנדרואיד (גרסה ${nativeVer()})</a>` : ''}
     <button class="btn ghost" style="margin-top:10px" data-geo="open">📍 התראות קנייה חכמה לפי מיקום</button>
     <button class="btn ghost" style="margin-top:10px" data-act="backup">📤 גיבוי הגדרות (להעברה לטלפון/אפליקציה אחרת)</button>
     <button class="btn ghost" style="margin-top:10px" data-act="restore">📥 שחזור מגיבוי</button>
@@ -2132,7 +2152,7 @@ function render(){
   const titles = {home: 'כלכלילי', tx: 'תנועות', budget: 'תקציב', debts: 'הוצאות', income: 'הכנסות', summary: 'סיכום', goals: 'יעדי חיסכון'};
   const upd = state.cache?.updated ? timeAgo(state.cache.updated) : '';
   const scrollY = window.scrollY;
-  setTimeout(() => syncNative(), 0);
+  setTimeout(() => { syncNative(); checkApkUpdate(); }, 0);
   $('app').innerHTML = `
     <div class="top">
       <button class="iconbtn ${state.loading ? 'spin' : ''}" data-act="refresh"><span>↻</span></button>

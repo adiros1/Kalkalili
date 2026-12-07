@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
 
     inner class Bridge {
         @JavascriptInterface fun isApp() = true
+        @JavascriptInterface fun version(): Int = packageManager.getPackageInfo(packageName, 0).versionCode
         @JavascriptInterface fun geoState() = state()
         @JavascriptInterface fun setPlaces(json: String) { Geo.prefs(this@MainActivity).edit().putString("places", json).apply(); Geo.register(this@MainActivity) }
         @JavascriptInterface fun setStatus(json: String) { Geo.prefs(this@MainActivity).edit().putString("status", json).apply() }
