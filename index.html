@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-l';
+const APP_VERSION = '2026.12.07-m';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1505,6 +1505,123 @@ function balanceSpark(cf){
   document.addEventListener('scroll', hide, true);
 })();
 
+// ---------- התראות לפי מיקום (רק באפליקציית האנדרואיד) ----------
+const NATIVE = () => window.KalkaliliNative && window.KalkaliliNative.isApp && window.KalkaliliNative.isApp();
+const BUILTIN_PLACES = [
+  ['b-azrieli', 'קניון עזריאלי', 32.0746, 34.79187], ['b-tlvmall', 'TLV Mall', 32.06832, 34.78353], ['b-dizengoff', 'דיזנגוף סנטר', 32.07512, 34.77493],
+  ['b-ramataviv', 'קניון רמת אביב', 32.11216, 34.79616], ['b-ayalon', 'קניון איילון', 32.10044, 34.82661], ['b-givatayim', 'עזריאלי גבעתיים', 32.06659, 34.81015],
+  ['b-sevenstars', 'קניון שבעת הכוכבים', 32.16506, 34.82394], ['b-outlet-hrz', 'עזריאלי אאוטלט הרצליה', 32.16655, 34.81029], ['b-gmall-ks', 'G קניון כפר סבא', 32.17198, 34.9281],
+  ['b-renanim', 'קניון רננים', 32.19745, 34.8781], ['b-ofergrand', 'קניון עופר גרנד', 32.09324, 34.86591], ['b-ycenter', 'Y סנטר פתח תקווה', 32.08798, 34.86025],
+  ['b-hagivah', 'קניון עופר הגבעה', 32.0772, 34.85466], ['b-hazahav', 'קניון הזהב', 31.9906, 34.77492], ['b-gcity', 'G City ראשון', 31.98489, 34.76936],
+].map(([id, name, lat, lng]) => ({id, name, lat, lng, r: 250, kind: 'mall'}));
+const geoCfg = () => Object.assign({enabled: false, hidden: [], custom: [], sales: {}}, LS.get('geo', {}));
+const geoSave = g => { LS.set('geo', g); syncNative(true); };
+function geoPlaces(){
+  const g = geoCfg(), today = todayStr();
+  return [...BUILTIN_PLACES.filter(p => !g.hidden.includes(p.id)), ...g.custom].map(p => {
+    const s = g.sales[p.id]; return {...p, sale: s && s.until >= today ? s.text : ''};
+  });
+}
+// המצב הכלכלי -> ההודעה שתופיע כשמגיעים למקום
+function geoStatus(){
+  const cur = monthKey(todayStr()), B = monthBudgets(cur), spentM = Object.fromEntries(byCat(inMonth(cur)));
+  const varCats = Object.keys(B).filter(c => !FIXED_CATS.includes(c) && c !== 'בלתי צפוי');
+  const budget = varCats.reduce((s, c) => s + B[c], 0), left = varCats.reduce((s, c) => s + Math.max(B[c] - (spentM[c] || 0), 0), 0);
+  const shop = Math.max((B['קניות'] || 0) - (spentM['קניות'] || 0), 0);
+  const cf = cashflow(), lim = state.limits?.bank || 0, end = dm(addDays(cycleStartDate(nextMonth(cur)), -1));
+  const nowB = cf.now, minB = cf.min?.bal ?? nowB;
+  const big = (cf.events || []).filter(e => e.amount < -1000).sort((a, b) => a.date.localeCompare(b.date))[0];
+  let level = 'green';
+  if (budget && left <= budget * 0.25) level = 'yellow';
+  if (nowB !== null && minB < 0) level = level === 'green' ? 'yellow' : level;
+  if ((budget && left <= 0) || (nowB !== null && lim && minB < -lim * 0.9) || (nowB !== null && nowB < 0 && lim && -nowB > lim * 0.8)) level = 'red';
+  const shopTxt = B['קניות'] ? ` (מזה ${fmt(shop)} לקניות)` : '';
+  const msg = {
+    green: {title: '🟢 {place} · המצב טוב', body: `נשארו לך ${fmt(left)} להוצאות משתנות עד ${end}${shopTxt}. תהנה - רק בתוך התקציב 😊`},
+    yellow: {title: '🟡 {place} · זהירות', body: `נשארו רק ${fmt(left)} עד ${end}${shopTxt}. קנה רק מה שתכננת מראש, בלי "על הדרך".`},
+    red: {title: '🚨 {place} · עצור רגע!', body: `${nowB !== null ? `העו"ש עומד על ${sfmt(nowB)}` : 'התקציב נגמר'}${minB < (nowB ?? 0) ? ` ויגיע עד ${sfmt(minB)} ב-${dm(cf.min.date)}` : ''}${big ? `. ב-${dm(big.date)} יוצאים ${fmt(-big.amount)} (${big.label})` : ''}. עדיף לא להיכנס הפעם 😅`},
+  }[level];
+  return {level, ...msg, saleOk: level === 'green',
+    saleYes: '🏷️ יש כאן סייל: {sale}. אם זה ברשימה שלך - זה הזמן.',
+    saleNo: level === 'yellow' ? '🏷️ יש כאן סייל ({sale}) - רק אם זה משהו שבאמת תכננת.' : '🏷️ יש כאן סייל ({sale}), אבל סייל זה עדיין הוצאה. לא עכשיו 🙏'};
+}
+let _geoLast = '';
+function syncNative(force){
+  if (!NATIVE() || !state.cache) return;
+  try {
+    const st = JSON.stringify(geoStatus()), pl = JSON.stringify(geoPlaces()), key = st + pl;
+    if (!force && key === _geoLast) return; _geoLast = key;
+    KalkaliliNative.setStatus(st); KalkaliliNative.setPlaces(pl);
+  } catch (e) {}
+}
+window.onNativeGeo = st => { state.geoNative = st; if (sheetOpen() && $('sheet').dataset.geo) sheetGeo(); };
+function sheetGeo(){
+  const g = geoCfg(), native = NATIVE(), st = native ? (state.geoNative || KalkaliliNative.geoState()) : '';
+  const S = state.cache ? geoStatus() : null, places = geoPlaces();
+  const permMsg = {nofine: 'צריך לאשר גישה למיקום', nobg: 'צריך לאשר מיקום "כל הזמן" - אחרת ההתראה לא תגיע כשהאפליקציה סגורה', nonotify: 'צריך לאשר התראות', ok: ''}[st] || '';
+  const html = `<h2>📍 התראות קנייה חכמה</h2>
+    <div class="muted" style="line-height:1.6;margin-bottom:12px">כשאתה נמצא בקניון או במקום שסימנת (כ-2 דקות, לא סתם נסיעה לידו), תקבל התראה לפי המצב הכלכלי שלך באותו רגע. מקסימום התראה אחת למקום ב-8 שעות.</div>
+    ${!native ? `<div class="card" style="background:var(--card2)">זמין רק באפליקציית האנדרואיד (APK) של כלכלילי.</div>` : `
+    <button class="btn ${g.enabled ? 'ghost' : ''}" data-geo="toggle">${g.enabled ? '🔕 כיבוי ההתראות' : '🔔 הפעלת ההתראות'}</button>
+    ${g.enabled && permMsg ? `<div class="pill bad" style="margin-top:10px;white-space:normal;line-height:1.5">⚠️ ${permMsg}</div>
+      <button class="btn ghost" data-geo="perm" style="margin-top:8px">${st === 'nobg' ? 'פתיחת ההגדרות ← מיקום ← "אפשר כל הזמן"' : 'אישור הרשאות'}</button>` : ''}
+    ${g.enabled && !permMsg ? '<div style="color:var(--green);font-size:13px;margin-top:8px">✓ פעיל</div>' : ''}`}
+    ${S ? `<div style="font-size:13px;color:var(--muted);margin:16px 0 6px">ככה תיראה ההתראה עכשיו:</div>
+    <div style="background:var(--card2);border-radius:14px;padding:12px;border-right:4px solid ${S.level === 'green' ? 'var(--green)' : S.level === 'yellow' ? 'var(--amber)' : 'var(--red)'}">
+      <div style="font-weight:700">${esc(S.title.replace('{place}', 'קניון עזריאלי'))}</div><div style="font-size:13.5px;margin-top:4px;line-height:1.5">${esc(S.body)}</div></div>
+    ${native ? `<button class="btn ghost" data-geo="test" style="margin-top:8px">🔔 שלח לי התראת ניסיון</button>` : ''}` : ''}
+    <div style="display:flex;justify-content:space-between;align-items:center;margin:18px 0 6px"><b>המקומות (${places.length})</b></div>
+    <button class="btn" data-geo="addhere">📍 הוסף את המקום שאני נמצא בו</button>
+    <div style="margin-top:8px">${places.map(p => `<div class="kv"><span>${p.kind === 'mall' ? '🏬' : '📍'} ${esc(p.name)}${p.sale ? `<div style="font-size:12px;color:var(--amber)">🏷️ ${esc(p.sale)}</div>` : ''}</span>
+      <span style="display:flex;gap:6px"><button class="chip" data-geosale="${p.id}">🏷️ סייל</button><button class="chip" data-geodel="${p.id}">✕</button></span></div>`).join('')}</div>
+    ${g.hidden.length ? `<button class="btn ghost" data-geo="unhide" style="margin-top:10px">החזרת ${g.hidden.length} קניונים שהסתרתי</button>` : ''}`;
+  openSheet(html); $('sheet').dataset.geo = '1';
+}
+function sheetGeoSale(id){
+  const g = geoCfg(), p = [...BUILTIN_PLACES, ...g.custom].find(x => x.id === id), s = g.sales[id];
+  openSheet(`<h2>🏷️ סייל ב${esc(p?.name || '')}</h2>
+    <div class="muted" style="margin-bottom:10px">כשתגיע לשם, ההתראה תזכיר את הסייל - ותגיד לך אם המצב מאפשר.</div>
+    <div class="field"><input id="gsText" value="${esc(s?.text || '')}" placeholder="למשל: 50% על הכל בזארה"></div>
+    <div class="chips" style="margin:10px 0">${[3, 7, 14, 30].map(d => `<button class="chip ${d === 7 ? 'on' : ''}" data-gsdays="${d}">${d} ימים</button>`).join('')}</div>
+    <button class="btn" data-geo="savesale" data-id="${id}">שמירה</button>
+    ${s ? `<button class="btn ghost" data-geo="delsale" data-id="${id}" style="margin-top:8px">הסרת הסייל</button>` : ''}`);
+  $('sheet').dataset.gsdays = 7;
+}
+function sheetGeoAdd(lat, lng){
+  openSheet(`<h2>📍 מקום חדש</h2>
+    <div class="muted" style="margin-bottom:10px">המיקום הנוכחי שלך נקלט.</div>
+    <div class="field"><input id="gaName" placeholder="שם המקום (למשל: רחוב הקניות בהרצליה)"></div>
+    <div style="font-size:13px;color:var(--muted);margin:10px 0 6px">רדיוס</div>
+    <div class="chips">${[[100, 'קטן · חנות'], [200, 'בינוני'], [400, 'גדול · אזור']].map(([r, l]) => `<button class="chip ${r === 200 ? 'on' : ''}" data-garad="${r}">${l}</button>`).join('')}</div>
+    <button class="btn" data-geo="saveplace" data-lat="${lat}" data-lng="${lng}" style="margin-top:12px">שמירה</button>`);
+  $('sheet').dataset.garad = 200;
+}
+function geoClick(el, d){
+  const g = geoCfg();
+  if (d.geo === 'open') { sheetGeo(); return true; }
+  if (d.geo === 'toggle') { g.enabled = !g.enabled; LS.set('geo', g); syncNative(true); if (NATIVE()) KalkaliliNative.setEnabled(g.enabled); sheetGeo(); return true; }
+  if (d.geo === 'perm') { if (state.geoNative === 'nobg' || KalkaliliNative.geoState() === 'nobg') KalkaliliNative.openSettings(); else KalkaliliNative.setEnabled(true); return true; }
+  if (d.geo === 'test') { const p = geoPlaces()[0] || {id: 'test', name: 'קניון לדוגמה'}; syncNative(true); KalkaliliNative.testNotify(JSON.stringify(p)); toast('נשלחה התראת ניסיון'); return true; }
+  if (d.geo === 'unhide') { g.hidden = []; geoSave(g); sheetGeo(); return true; }
+  if (d.geo === 'addhere') {
+    if (!navigator.geolocation) { toast('אין גישה למיקום'); return true; }
+    toast('מאתר מיקום...');
+    navigator.geolocation.getCurrentPosition(pos => sheetGeoAdd(pos.coords.latitude.toFixed(5), pos.coords.longitude.toFixed(5)),
+      () => toast('לא הצלחתי לקבל מיקום - בדוק שהמיקום בטלפון פועל'), {enableHighAccuracy: true, timeout: 15000});
+    return true;
+  }
+  if (d.geo === 'saveplace') { const name = $('gaName').value.trim(); if (!name) { toast('תן שם למקום'); return true; }
+    g.custom.push({id: 'c-' + Date.now().toString(36), name, lat: +d.lat, lng: +d.lng, r: +$('sheet').dataset.garad || 200, kind: 'custom'}); geoSave(g); toast('המקום נוסף ✓'); sheetGeo(); return true; }
+  if (d.geo === 'savesale') { const t = $('gsText').value.trim(); if (!t) { toast('כתוב מה הסייל'); return true; }
+    g.sales[d.id] = {text: t, until: addDays(todayStr(), +$('sheet').dataset.gsdays || 7)}; geoSave(g); toast('הסייל נשמר ✓'); sheetGeo(); return true; }
+  if (d.geo === 'delsale') { delete g.sales[d.id]; geoSave(g); sheetGeo(); return true; }
+  if (d.geosale) { sheetGeoSale(d.geosale); return true; }
+  if (d.geodel) { if (d.geodel.startsWith('b-')) g.hidden.push(d.geodel); else g.custom = g.custom.filter(p => p.id !== d.geodel); geoSave(g); sheetGeo(); return true; }
+  if (d.gsdays) { $('sheet').dataset.gsdays = d.gsdays; $('sheet').querySelectorAll('[data-gsdays]').forEach(b => b.classList.toggle('on', b === el)); return true; }
+  if (d.garad) { $('sheet').dataset.garad = d.garad; $('sheet').querySelectorAll('[data-garad]').forEach(b => b.classList.toggle('on', b === el)); return true; }
+  return false;
+}
+
 function viewSummary(){
   const today = todayStr(), cur = monthKey(today), cf = cashflow(), cb = cashBox(), h = healthScore(insights());
   const curList = inMonth(cur), inNow = sumInc(curList), outNow = sumExp(curList);
@@ -1839,7 +1956,7 @@ let ignorePop = false;
 const sheetOpen = () => $('sheet').classList.contains('on');
 function openSheet(html){
   if (!sheetOpen()) history.pushState({...(history.state || {}), sheet: 1}, '');
-  $('sheet').innerHTML = '<div class="grab"></div>' + html; $('sheet').scrollTop = 0;
+  $('sheet').innerHTML = '<div class="grab"></div>' + html; $('sheet').scrollTop = 0; $('sheet').dataset.geo = '';
   $('sheet').classList.add('on'); $('scrim').classList.add('on');
 }
 function hideSheet(){ $('sheet').classList.remove('on'); $('scrim').classList.remove('on'); }
@@ -1963,6 +2080,7 @@ function sheetSettings(){
     <div class="kv"><span>החודש התקציבי מתחיל ב-<div class="muted">ביום הזה התקציב מתאפס (למשל כשהחיובים יורדים)</div></span>
       <input id="cycleIn" type="number" inputmode="numeric" min="1" max="28" value="${CS()}" style="width:64px;background:var(--card2);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:8px;text-align:center;font-size:15px"></div>
     <button class="btn" style="margin-top:10px" data-act="setbal">🏦 הזנת יתרת עו"ש${state.balance ? ` (עכשיו: ${(state.balance.amount < 0 ? '-' : '') + fmt(state.balance.amount)})` : ''}</button>
+    <button class="btn ghost" style="margin-top:10px" data-geo="open">📍 התראות קנייה חכמה לפי מיקום</button>
     <button class="btn ghost" style="margin-top:10px" data-act="backup">📤 גיבוי הגדרות (להעברה לטלפון/אפליקציה אחרת)</button>
     <button class="btn ghost" style="margin-top:10px" data-act="restore">📥 שחזור מגיבוי</button>
     <button class="btn ghost" style="margin-top:10px" data-act="forceupdate">🔄 בדיקת עדכונים <span style="color:var(--dim);font-size:12px">(גרסה ${APP_VERSION})</span></button>
@@ -2014,6 +2132,7 @@ function render(){
   const titles = {home: 'כלכלילי', tx: 'תנועות', budget: 'תקציב', debts: 'הוצאות', income: 'הכנסות', summary: 'סיכום', goals: 'יעדי חיסכון'};
   const upd = state.cache?.updated ? timeAgo(state.cache.updated) : '';
   const scrollY = window.scrollY;
+  setTimeout(() => syncNative(), 0);
   $('app').innerHTML = `
     <div class="top">
       <button class="iconbtn ${state.loading ? 'spin' : ''}" data-act="refresh"><span>↻</span></button>
@@ -2051,9 +2170,10 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
+  if ((d.geo || d.geosale || d.geodel || d.gsdays || d.garad) && geoClick(el, d)) return;
   if (d.tab) { goTab(d.tab); return; }
   if (d.go) { if (d.sub) state.expTab = d.sub; goTab(d.go); return; }
   if (d.cat) { state.catFilter = d.cat; goTab('tx'); return; }

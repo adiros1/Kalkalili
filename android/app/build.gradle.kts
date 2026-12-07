@@ -46,4 +46,5 @@ android {
 dependencies {
     implementation("androidx.activity:activity-ktx:1.9.1")
     implementation("androidx.webkit:webkit:1.11.0")
+    implementation("com.google.android.gms:play-services-location:21.3.0")
 }
