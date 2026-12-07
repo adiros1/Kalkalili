@@ -33,7 +33,8 @@ class BudgetWidget : AppWidgetProvider() {
             val open = PendingIntent.getActivity(c, 2, Intent(c, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             v.setOnClickPendingIntent(R.id.w_root, open)
             if (b.has("varLeft")) {
-                val t = today(), end = b.optString("cycleEnd", t)
+                val t = today()
+                val end = b.optString("cycleEnd", t)
                 val extra = p.getFloat("extra_total_" + b.optString("cycleStart"), 0f).toDouble()
                 val left = b.optDouble("varLeft", 0.0) - extra
                 // הוצאות שכבר נספרו ביום שבו האפליקציה סונכרנה - לא נספרות שוב

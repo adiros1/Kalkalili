@@ -49,14 +49,19 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
         p.edit().putLong("lastSync", System.currentTimeMillis()).apply()
         if (fresh.isEmpty() || quiet) { weekly(c, b, txs, quiet); BudgetWidget.update(c); return Result.success() }
 
-        val cycleStart = b.optString("cycleStart"), cycleEnd = b.optString("cycleEnd")
-        val map = b.optJSONObject("map") ?: JSONObject(), budgets = b.optJSONObject("budgets") ?: JSONObject()
+        val cycleStart = b.optString("cycleStart")
+        val cycleEnd = b.optString("cycleEnd")
+        val map = b.optJSONObject("map") ?: JSONObject()
+        val budgets = b.optJSONObject("budgets") ?: JSONObject()
         val cardRx = Regex(b.optString("cardRx", "כאל|ישראכרט"))
         val skip = (b.optJSONArray("skipCats") ?: JSONArray()).let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
         val e = p.edit()
         var extraTotal = p.getFloat("extra_total_$cycleStart", 0f).toDouble()
         for (t in fresh) {
-            val amt = t.optDouble("amount"), desc = t.optString("description").trim(), date = t.optString("date"), acc = t.optString("account")
+            val amt = t.optDouble("amount")
+            val desc = t.optString("description").trim()
+            val date = t.optString("date")
+            val acc = t.optString("account")
             if (amt > 0 && acc.contains("-") && amt >= 1000 && notifyOn) {
                 // יום משכורת / הכנסה גדולה לבנק
                 Geo.show(c, 7001, "💰 נכנסו " + BudgetWidget.ils(amt) + " לחשבון", b.optString("paydayBody", "זה הרגע לחלק את הכסף לפני שהוא מתפזר."))
@@ -69,7 +74,8 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
             val bud = budgets.optJSONObject(cat) ?: continue
             val k = "extra_${cycleStart}_$cat"
             val add = p.getFloat(k, 0f) + (-amt).toFloat(); e.putFloat(k, add)
-            val spent = bud.optDouble("spent") + add, lim = bud.optDouble("b")
+            val spent = bud.optDouble("spent") + add
+            val lim = bud.optDouble("b")
             if (lim <= 0 || !notifyOn) continue
             val pct = spent / lim * 100
             for (th in intArrayOf(100, 80)) {
