@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-r';
+const APP_VERSION = '2026.12.07-s';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1015,8 +1015,10 @@ const effIncome = mk => regIncome(mk) + manualIncome(mk);
 function monthPlan(mk){
   const p = state.plan; if (!p) return {budgets: state.budgets, saving: 0, surplus: 0, inc: effIncome(mk), fixedSum: 0, buf: 0};
   const inc = effIncome(mk), fixedSum = Object.values(expectedFixed(mk)).reduce((a, b) => a + b, 0);
-  const buf = planBuffer(inc), pay = planPayoff(), extraTo = state.monthInc[mk]?.extraTo;
-  const sav = planSaving(inc) + (state.plan.payoff && !pay ? state.plan.payoff : 0);
+  // חיסכון וקיזוז יכולים להתחיל רק מהמחזור הבא (p.from)
+  const started = !p.from || mk >= p.from;
+  const buf = planBuffer(inc), pay = started ? planPayoff() : 0, extraTo = state.monthInc[mk]?.extraTo;
+  const sav = started ? planSaving(inc) + (state.plan.payoff && !pay ? state.plan.payoff : 0) : 0;
   const avail = inc - fixedSum - buf - sav - pay;
   // משיכות מזומן מהבנק - לא מתוכננות מהמחזור הבא והלאה (אין תקציב "מזומן")
   const skip = c => FIXED_CATS.includes(c) || (c === 'מזומן' && mk > monthKey(todayStr()));
@@ -2102,8 +2104,11 @@ function sheetWizard(){
       ${[['none', 'בלי'], ['rec', '✨ המלצה'], ['custom', 'סכום אחר']].map(([k, l]) => `<button class="chip ${pay === k ? 'on' : ''}" data-wpay="${k}">${l}</button>`).join('')}
     </div>
     <div class="field" id="wPayBox" style="display:${pay === 'custom' ? 'block' : 'none'}"><input id="wPayCustom" type="number" inputmode="numeric" value="${p.payoff || ''}" placeholder="כמה לקזז מהמינוס בחודש"></div>` : ''}
+    <div style="font-size:13px;color:var(--muted);margin:12px 0 8px">📅 החיסכון והקיזוז מתחילים</div>
+    <div class="chips">${[['now', 'מהמחזור הנוכחי'], ['next', `מהמחזור הבא (${dm(cycleStartDate(nextMonth(monthKey(todayStr()))))})`]].map(([k, l]) => `<button class="chip ${(p.from && p.from > monthKey(todayStr()) ? 'next' : 'now') === k ? 'on' : ''}" data-wfrom="${k}">${l}</button>`).join('')}</div>
     <div id="wResult"></div>`);
   $('sheet').dataset.wmode = mode; $('sheet').dataset.wbuf = buf; $('sheet').dataset.wpay = pay;
+  $('sheet').dataset.wfrom = p.from && p.from > monthKey(todayStr()) ? 'next' : 'now';
   wizardCalc();
 }
 function wizardCalc(){
@@ -2360,7 +2365,7 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.afcat) { $('sheet').dataset.afcat = d.afcat; $('sheet').querySelectorAll('[data-afcat]').forEach(b => b.classList.toggle('on', b === el)); affordCalc(); return; }
@@ -2422,6 +2427,7 @@ document.addEventListener('click', e => {
     state.monthInc[d.savemi] = {income: inc, extraTo: $('sheet').dataset.miextra};
     LS.set('monthInc', state.monthInc); closeSheet(); render(); toast('התקציב של החודש עודכן'); return;
   }
+  if (d.wfrom) { $('sheet').dataset.wfrom = d.wfrom; $('sheet').querySelectorAll('[data-wfrom]').forEach(b => b.classList.toggle('on', b === el)); return; }
   if (d.wpay) {
     $('sheet').dataset.wpay = d.wpay;
     $('sheet').querySelectorAll('[data-wpay]').forEach(b => b.classList.toggle('on', b === el));
@@ -2567,7 +2573,8 @@ document.addEventListener('click', e => {
     const r = state._plan; if (!r) return;
     // שומרים את התקציב המלא (לפי ההוצאות בפועל). בכל חודש הוא מוקטן אוטומטית לפי ההכנסה של אותו חודש
     state.budgets = Object.fromEntries([...r.flex.map(([c, v, a]) => [c, Math.ceil(a / 50) * 50]), ['בלתי צפוי', r.buffer]].filter(([, v]) => v > 0));
-    state.plan = {income: r.income, savingMode: $('sheet').dataset.wmode, saving: r.saving, bufPct: $('sheet').dataset.wbuf, payMode: $('sheet').dataset.wpay || 'none', payoff: r.payoff, locked: []};
+    state.plan = {income: r.income, savingMode: $('sheet').dataset.wmode, saving: r.saving, bufPct: $('sheet').dataset.wbuf, payMode: $('sheet').dataset.wpay || 'none', payoff: r.payoff, locked: [],
+      from: $('sheet').dataset.wfrom === 'next' ? nextMonth(monthKey(todayStr())) : null};
     LS.set('budgets', state.budgets); LS.set('plan', state.plan);
     closeSheet(); render(); toast('התקציב הוגדר ✓');
   }
