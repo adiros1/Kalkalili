@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-j';
+const APP_VERSION = '2026.12.07-k';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -456,7 +456,7 @@ function staleCard(){
     <div style="font-size:13px;color:var(--muted);margin-top:6px;line-height:1.6">כנראה נדרש קוד SMS בסנכרון. פתח את כספיון במחשב ← סנכרון ← הקלד את הקוד.</div>
     ${stale.map(([a, d]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;font-size:13px">
       <span>${esc(accLabel(a))}<div style="font-size:11.5px;color:var(--dim)">תנועה אחרונה ב-<span class="num">${dm(d)}</span> (לפני ${days(d)} ימים)</div></span>
-      <button class="chip" data-mutestale="${esc(a)}" data-mdate="${d}" style="flex:none">🔕 לא בשימוש</button></div>`).join('')}
+      <button class="chip" data-mutestale="${esc(a)}" data-mdate="${d}" style="flex:none">🔕 השתק עד שימוש הבא</button></div>`).join('')}
   </div>`;
 }
 function viewHome(){
@@ -2078,7 +2078,7 @@ document.addEventListener('click', e => {
   if (d.insight !== undefined) { sheetInsight(+d.insight); return; }
   if (d.catdetail) { sheetCatDetail(d.catdetail); return; }
   if (d.merchant) { sheetMerchant(d.merchant); return; }
-  if (d.mutestale) { const m = LS.get('staleMute', {}); m[d.mutestale] = d.mdate; LS.set('staleMute', m); toast('לא נתריע עד שתהיה בו תנועה חדשה'); render(); return; }
+  if (d.mutestale) { const m = LS.get('staleMute', {}); m[d.mutestale] = d.mdate; LS.set('staleMute', m); toast('מושתק - ההתראה תחזור אחרי העסקה הבאה בכרטיס'); render(); return; }
   if (d.exptab) { state.expTab = d.exptab; render(); return; }
   if (d.expcyc) { state.expCyc = d.expcyc; render(); return; }
   if (d.addmanual) { sheetManual(d.addmanual); return; }
