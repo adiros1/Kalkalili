@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.08-b';
+const APP_VERSION = '2026.12.08-c';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1866,7 +1866,7 @@ function morningCard(){
   const line = soon && soon.date === today ? `היום יורד: ${soon.label} ${fmt(-soon.amount)}`
     : cashToday ? `היום: ${cashToday.desc} במזומן ${fmt(cashToday.amount)} - ודא שהסכום בצד`
     : inc && daysInc === 0 ? `היום נכנסת ההכנסה 🎉 - קודם לחלק, אחר כך להוציא`
-    : soon ? `מחר יורד: ${soon.label} ${fmt(-soon.amount)} - שים לב לעו"ש`
+    : soon ? `${soon.date === addDays(today, 1) ? 'מחר' : `ב-${dm(soon.date)}`} יורד: ${soon.label} ${fmt(-soon.amount)} - שים לב לעו"ש`
     : st.level === 'red' ? 'היום: רק הכרחי. כל שקל שלא יוצא מקטין את המינוס 🙏'
     : s && s.todayLeft > 0 ? (k.streak >= 1 ? `היום: יום בלי הוצאות = רצף ${k.streak + 1} 🔥` : `היום מותר ${fmt(s.todayLeft)} - תהנה בחכמה 😊`)
     : 'היום: יום בלי הוצאות 💪';
