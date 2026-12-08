@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.07-u';
+const APP_VERSION = '2026.12.08-a';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -504,6 +504,7 @@ function viewHome(){
 
   const askInc = state.plan && mk === monthKey(todayStr()) && !state.monthInc[mk];
   return `
+  ${isCur ? morningCard() : ''}
   ${apkUpdateCard()}
   ${isCur ? staleCard() : ''}
   ${askInc ? `<div class="card" style="border:1px solid #7C5CFF55">
@@ -511,7 +512,7 @@ function viewHome(){
     <div style="color:var(--muted);font-size:13.5px;margin:4px 0 12px">צפויה החודש הכנסה רגילה של <span class="num">${fmt(state.regInc?.amount ?? state.plan.income)}</span>, או שמשהו שונה?</div>
     <div class="row2" style="margin:0"><button class="btn" data-act="incnormal">כרגיל ✓</button><button class="btn ghost" data-act="monthinc">שונה החודש</button></div>
   </div>` : ''}
-  ${mk === monthKey(todayStr()) ? safeTodayCard() + balanceCard() + coachCard() + milestonesCard() : ''}
+  ${mk === monthKey(todayStr()) ? ((() => { try { return safeToday() ? '' : safeTodayCard(); } catch (e) { return safeTodayCard(); } })()) + balanceCard() + coachCard() + milestonesCard() : ''}
   <div class="card hero">
     <div class="k">הוצאות שעשית ב${HEB_MONTHS[+mk.slice(5) - 1]}${mk === monthKey(todayStr()) ? ' עד היום' : ''}</div>
     <div class="big num">${fmt(exp)}</div>
@@ -1821,6 +1822,84 @@ function patternsCard(){
     ${out.map(o => `<div style="font-size:13.5px;line-height:1.6;padding:7px 0;border-top:1px solid var(--line)">${o}</div>`).join('')}</div>`;
 }
 
+// ---------- כרטיס "בוקר טוב": מזג האוויר הכלכלי ----------
+// חגים ואירועים שעולים כסף - מלוח החגים (Hebcal), נשמר ליום
+const HOLI_TIPS = {'חנוכה': 'מתנות, סופגניות ואירוחים', 'פורים': 'משלוחי מנות ותחפושות', 'פסח': 'קניות גדולות לחג ואירוח', 'ראש השנה': 'ארוחות חג ומתנות', 'סוכות': 'חופש, טיולים ואירוח', 'שבועות': 'ארוחות חלביות ואירוח', 'ט״ו בשבט': 'פירות יבשים', 'יום העצמאות': 'מנגל וטיולים', 'ל״ג בעומר': 'מדורות ומנגל'};
+async function loadExtras(){
+  const today = todayStr(), c = LS.get('extras', {});
+  if (c.day === today) return c;
+  const out = {day: today, holidays: c.holidays || [], usd: c.usd || null};
+  try {
+    const r = await fetch(`https://www.hebcal.com/hebcal?v=1&cfg=json&maj=on&min=on&mod=on&nx=off&ss=off&mf=off&c=off&i=on&lg=he&start=${today}&end=${addDays(today, 45)}`).then(x => x.json());
+    const seen = new Set();
+    out.holidays = (r.items || []).filter(it => it.category === 'holiday').map(it => ({date: it.date.slice(0, 10), title: it.hebrew || it.title}))
+      .map(h => ({...h, key: Object.keys(HOLI_TIPS).find(k => h.title.replace(/[״"']/g, '').includes(k.replace(/[״"']/g, '')))})).filter(h => h.key && !seen.has(h.key) && seen.add(h.key));
+  } catch (e) {}
+  try { const r = await fetch('https://api.frankfurter.app/latest?from=USD&to=ILS').then(x => x.json()); if (r.rates?.ILS) out.usd = r.rates.ILS; } catch (e) {}
+  LS.set('extras', out); state.extras = out; render(); return out;
+}
+function nextIncome(){
+  const today = todayStr(), list = [];
+  try { const r = regularIncomeStatus(); if (r && !r.received && r.date >= today) list.push({date: r.date, amount: r.amount, label: r.desc}); } catch (e) {}
+  manualOccurrences().filter(o => o.type === 'income' && o.date >= today).forEach(o => list.push({date: o.date, amount: o.amount, label: o.desc}));
+  return list.sort((a, b) => a.date.localeCompare(b.date))[0] || null;
+}
+function morningCard(){
+  const today = todayStr(), h = new Date().getHours(), name = LS.get('userName', '');
+  const hello = h < 5 ? 'לילה טוב' : h < 12 ? 'בוקר טוב' : h < 17 ? 'צהריים טובים' : h < 22 ? 'ערב טוב' : 'לילה טוב';
+  let st = {level: 'green'}; try { st = geoStatus(); } catch (e) {}
+  const s = (() => { try { return safeToday(); } catch (e) { return null; } })(), k = streakInfo(), cf = cashflow();
+  const cur = monthKey(today), end = addDays(cycleStartDate(nextMonth(cur)), -1), daysEnd = Math.round((new Date(end) - new Date(today)) / 864e5);
+  const inc = nextIncome(), daysInc = inc ? Math.round((new Date(inc.date) - new Date(today)) / 864e5) : null;
+  const lim = state.limits?.bank || 0, rate = (state.limits?.rate || 12) / 100;
+  const soon = (cf.events || []).filter(e => e.amount <= -300 && e.date <= addDays(today, 2)).sort((a, b) => a.date.localeCompare(b.date))[0];
+  const cashToday = manualOccurrences().filter(o => o.type === 'expense' && o.date === today)[0];
+  const x = state.extras || LS.get('extras', {}), hol = (x.holidays || []).filter(z => z.date >= addDays(today, -7) && z.date <= addDays(today, 21))[0];
+  const usd = x.usd && TX.some(t => t.currency && /USD|\$/.test(t.currency) && t.date > addDays(today, -60)) ? x.usd : null;
+  // שמיים לפי המצב
+  const sky = {green: ['#7CC3FF', '#CFE9FF', '☀️', 'שמשי'], yellow: ['#9AA8BE', '#D9E0EA', '⛅', 'מעונן חלקית'], red: ['#3A2D5C', '#6B5A8E', '⛈️', 'סוער']}[st.level || 'green'];
+  const dark = st.level === 'red', ink = dark ? '#F4F1FF' : '#0B1A33', sub = dark ? '#D9D2F0' : '#2D3D5A';
+  const line = soon && soon.date === today ? `היום יורד: ${soon.label} ${fmt(-soon.amount)}`
+    : cashToday ? `היום: ${cashToday.desc} במזומן ${fmt(cashToday.amount)} - ודא שהסכום בצד`
+    : inc && daysInc === 0 ? `היום נכנסת ההכנסה 🎉 - קודם לחלק, אחר כך להוציא`
+    : soon ? `מחר יורד: ${soon.label} ${fmt(-soon.amount)} - שים לב לעו"ש`
+    : st.level === 'red' ? 'היום: רק הכרחי. כל שקל שלא יוצא מקטין את המינוס 🙏'
+    : s && s.todayLeft > 0 ? (k.streak >= 1 ? `היום: יום בלי הוצאות = רצף ${k.streak + 1} 🔥` : `היום מותר ${fmt(s.todayLeft)} - תהנה בחכמה 😊`)
+    : 'היום: יום בלי הוצאות 💪';
+  const chip = (icon, label, val, col) => `<span style="display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,${dark ? '.14' : '.62'});border-radius:999px;padding:6px 11px;font-size:12.5px;color:${ink};white-space:nowrap">${icon} ${label} <b style="color:${col || ink}">${val}</b></span>`;
+  const G = dark ? '#7CF2B6' : '#0A8F5A', R = dark ? '#FF9AA6' : '#C2283B', A = dark ? '#FFD27A' : '#B26B00';
+  const chips = [
+    s ? (s.left <= 0 ? chip('🛑', 'מותר היום', '₪0', R) : chip('💚', 'מותר היום', fmt(Math.max(s.todayLeft, 0)), s.todayLeft > 0 ? G : R)) : '',
+    chip('🔥', 'רצף', `${k.streak} ימים`, k.streak >= 3 ? A : ink),
+    cf.now !== null && cf.now < 0 && lim ? chip('💳', 'מסגרת', `${Math.round(-cf.now / lim * 100)}%`, -cf.now / lim > .85 ? R : -cf.now / lim > .6 ? A : G) : '',
+    cf.now !== null && cf.now < 0 ? chip('💸', 'ריבית', `~${fmt(-cf.now * rate / 365)} ליום`, A) : '',
+    soon && soon.date !== today ? chip('📅', dm(soon.date), `${soon.label.slice(0, 14)} ${fmt(-soon.amount)}`) : '',
+    hol ? chip('🕎', hol.date <= today ? `${hol.key} עכשיו` : `${hol.key} בעוד ${Math.round((new Date(hol.date) - new Date(today)) / 864e5)} ימים`, '') : '',
+    usd ? chip('💵', 'דולר', `₪${usd.toFixed(2)}`) : '',
+  ].filter(Boolean).join('');
+  return `<div class="card" style="padding:0;overflow:hidden;border:none">
+    <div style="position:relative;background:linear-gradient(180deg,${sky[0]},${sky[1]});padding:16px 16px 12px">
+      ${dark ? '<div style="position:absolute;inset:0;background:radial-gradient(circle at 70% 20%,rgba(255,255,255,.18),transparent 40%)"></div>' : '<div style="position:absolute;left:-20px;top:30px;width:120px;height:40px;border-radius:40px;background:rgba(255,255,255,.55);filter:blur(2px)"></div><div style="position:absolute;right:30px;top:8px;width:90px;height:32px;border-radius:30px;background:rgba(255,255,255,.45);filter:blur(2px)"></div>'}
+      <div style="position:relative;display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <div style="text-align:center;min-width:64px"><div style="font-size:24px">🌅</div><div style="font-weight:800;color:${ink}">${inc ? (daysInc === 0 ? 'היום' : `<span class="num">${daysInc}</span> ימים`) : '—'}</div><div style="font-size:10.5px;color:${sub}">${inc ? 'להכנסה · ' + dm(inc.date) : 'הכנסה הבאה'}</div></div>
+        <div style="text-align:center;flex:1">
+          <div style="font-size:22px;font-weight:800;color:${ink}">${hello}${name ? ', ' + esc(name) : ''}</div>
+          <div style="font-size:13px;font-weight:700;color:${ink};margin-top:2px">${sky[2]} מזג אוויר כלכלי: ${sky[3]}</div>
+          <div style="font-size:13.5px;color:${sub};margin-top:4px;line-height:1.5">${esc(line)}</div>
+          ${!name ? '<div data-act="setname" style="font-size:11.5px;color:' + sub + ';text-decoration:underline;margin-top:3px;cursor:pointer">✏️ איך לקרוא לך?</div>' : ''}
+        </div>
+        <div style="text-align:center;min-width:64px"><div style="font-size:24px">🌇</div><div style="font-weight:800;color:${ink}"><span class="num">${daysEnd}</span> ימים</div><div style="font-size:10.5px;color:${sub}">לסוף המחזור · ${dm(end)}</div></div>
+      </div>
+    </div>
+    <div style="background:linear-gradient(180deg,${sky[1]},${dark ? '#4A3E66' : '#FFF4E3'});padding:10px 12px 12px;display:flex;flex-wrap:wrap;gap:7px;justify-content:center">${chips}</div>
+    ${hol && HOLI_TIPS[hol.key] ? `<div style="background:var(--card2);padding:9px 14px;font-size:12.5px;color:var(--muted)">🕎 ${esc(hol.key)}: ${HOLI_TIPS[hol.key]}. שווה לקבוע סכום מראש - <span data-act="afford" style="color:var(--accent2);cursor:pointer">בדוק אם זה בתקציב</span></div>` : ''}
+    <div style="padding:10px 12px;background:var(--card)"><button class="btn ghost" data-act="afford" style="margin:0">🤔 האם אני יכול להרשות לעצמי?</button></div>
+  </div>`;
+}
+function sheetName(){
+  openSheet(`<h2>👋 איך לקרוא לך?</h2><div class="field"><input id="nmIn" value="${esc(LS.get('userName', ''))}" placeholder="השם שלך"></div><button class="btn" data-act="savename">שמירה</button>`);
+}
+
 function viewSummary(){
   const today = todayStr(), cur = monthKey(today), cf = cashflow(), cb = cashBox(), h = healthScore(insights());
   const curList = inMonth(cur), inNow = sumInc(curList), outNow = sumExp(curList);
@@ -2314,6 +2393,7 @@ function sheetSettings(){
     <button class="btn" style="margin-top:10px" data-act="setbal">🏦 הזנת יתרת עו"ש${state.balance ? ` (עכשיו: ${(state.balance.amount < 0 ? '-' : '') + fmt(state.balance.amount)})` : ''}</button>
     ${IN_APP ? `<a class="btn ghost" style="margin-top:10px;display:block;text-align:center;text-decoration:none" href="https://github.com/adiros1/Kalkalili/releases/latest">📲 עדכון אפליקציית האנדרואיד (גרסה ${nativeVer()})</a>` : ''}
     <button class="btn ghost" style="margin-top:10px" data-geo="open">🔔 התראות חכמות וקנייה לפי מיקום</button>
+    <button class="btn ghost" style="margin-top:10px" data-act="setname">👋 השם שלי${LS.get('userName', '') ? ': ' + esc(LS.get('userName', '')) : ''}</button>
     <button class="btn ghost" style="margin-top:10px" data-act="backup">📤 גיבוי הגדרות (להעברה לטלפון/אפליקציה אחרת)</button>
     <button class="btn ghost" style="margin-top:10px" data-act="restore">📥 שחזור מגיבוי</button>
     <button class="btn ghost" style="margin-top:10px" data-act="forceupdate">🔄 בדיקת עדכונים <span style="color:var(--dim);font-size:12px">(גרסה ${APP_VERSION})</span></button>
@@ -2365,7 +2445,7 @@ function render(){
   const titles = {home: 'כלכלילי', tx: 'תנועות', budget: 'תקציב', debts: 'הוצאות', income: 'הכנסות', summary: 'סיכום', goals: 'יעדי חיסכון'};
   const upd = state.cache?.updated ? timeAgo(state.cache.updated) : '';
   const scrollY = window.scrollY;
-  setTimeout(() => { syncNative(); checkApkUpdate(); }, 0);
+  setTimeout(() => { syncNative(); checkApkUpdate(); if (!state.extrasLoading) { state.extrasLoading = 1; loadExtras(); } }, 0);
   $('app').innerHTML = `
     <div class="top">
       <button class="iconbtn ${state.loading ? 'spin' : ''}" data-act="refresh"><span>↻</span></button>
@@ -2542,6 +2622,8 @@ document.addEventListener('click', e => {
   if (a === 'setbal') sheetBalance();
   if (a === 'setlimits') sheetLimits();
   if (a === 'afford') { sheetAfford(); return; }
+  if (a === 'setname') { sheetName(); return; }
+  if (a === 'savename') { LS.set('userName', $('nmIn').value.trim()); closeSheet(); render(); return; }
   if (a === 'backup') {
     // כל ההגדרות (בלי מטמון התנועות - הוא נטען מחדש מהגיליון)
     const data = {};
