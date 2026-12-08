@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.09-b';
+const APP_VERSION = '2026.12.09-c';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -512,7 +512,7 @@ function viewHome(){
     <div style="color:var(--muted);font-size:13.5px;margin:4px 0 12px">צפויה החודש הכנסה רגילה של <span class="num">${fmt(state.regInc?.amount ?? state.plan.income)}</span>, או שמשהו שונה?</div>
     <div class="row2" style="margin:0"><button class="btn" data-act="incnormal">כרגיל ✓</button><button class="btn ghost" data-act="monthinc">שונה החודש</button></div>
   </div>` : ''}
-  ${mk === monthKey(todayStr()) ? ((() => { try { return safeToday() ? '' : safeTodayCard(); } catch (e) { return safeTodayCard(); } })()) + endCycleCard() + balanceCard() + coachCard() + milestonesCard() : ''}
+  ${mk === monthKey(todayStr()) ? ((() => { try { return safeToday() ? '' : safeTodayCard(); } catch (e) { return safeTodayCard(); } })()) + endCycleCard() + endCycleRecapCard() + balanceCard() + coachCard() + milestonesCard() : ''}
   <div class="card hero">
     <div class="k">הוצאות שעשית ב${HEB_MONTHS[+mk.slice(5) - 1]}${mk === monthKey(todayStr()) ? ' עד היום' : ''}</div>
     <div class="big num">${fmt(exp)}</div>
@@ -1724,39 +1724,72 @@ const CUT_TIPS = [
   {rx: /דלק|תחבורה/, cut: .1, tips: ['לאחד נסיעות ולוותר על מוניות', 'אפליקציית הנחות דלק / שירות עצמי']},
   {rx: /אחר|בלתי צפוי/, cut: .3, tips: ['לעבור על העסקאות כאן - הרבה פעמים מסתתרות פה קניות קטנות ותכופות', 'לסווג אותן נכון כדי לראות איפה באמת הולך הכסף']},
 ];
+const ecRule = cat => CUT_TIPS.find(r => r.rx.test(cat)) || {cut: .3, tips: ['לעצור קניות לא מתוכננות עד סוף המחזור', 'לבדוק בתנועות על מה הלך פה הכסף']};
+const ddiff = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+// כמה הוצא בקטגוריה מתאריך עד תאריך (כולל)
+const catSince = (cat, from, to) => TX.filter(t => isVar(t) && t.cat === cat && t.date >= from && t.date <= to).reduce((a, t) => a - t.amount, 0);
+// מצב היעד: כמה היה "מותר" מאז שהתחלנו, כמה הוצא בפועל, כמה נחסך מול הקצב הקודם
+function ecProgress(snap, upto){
+  const days = Math.max(ddiff(snap.date, upto) + 1, 1), total = ddiff(snap.date, snap.end) + 1;
+  return snap.rows.map(r => {
+    const spent = catSince(r.cat, snap.date, upto), allowedNow = r.pace * (1 - r.cut) * days, allowedAll = r.pace * (1 - r.cut) * total;
+    const saved = r.pace * days - spent;
+    return {...r, tips: ecRule(r.cat).tips, spent, allowedNow, allowedAll, saved, ok: spent <= allowedNow + 1, pct: allowedAll ? Math.min(spent / allowedAll * 100, 100) : 100};
+  });
+}
 function endCycleData(){
   const today = todayStr(), cur = monthKey(today), start = cycleStartDate(cur), end = addDays(cycleStartDate(nextMonth(cur)), -1);
-  const daysLeft = Math.round((new Date(end) - new Date(today)) / 864e5) + 1, daysGone = Math.max(Math.round((new Date(today) - new Date(start)) / 864e5) + 1, 1);
+  const daysLeft = ddiff(today, end) + 1, daysGone = Math.max(ddiff(start, today) + 1, 1);
   if (daysLeft > 12 || daysLeft < 1) return null;
-  let g = null; try { g = geoStatus(); } catch (e) {}
-  const cf = cashflow(), V = varLeft(), bad = (g && g.level !== 'green') || V.left <= 0 || (cf.now !== null && (cf.min?.bal ?? cf.now) < 0);
-  if (!bad) return null;
-  const spent = {}, n = {}; inMonth(cur).filter(t => isVar(t) && t.date <= today).forEach(t => { spent[t.cat] = (spent[t.cat] || 0) - t.amount; n[t.cat] = (n[t.cat] || 0) + 1; });
-  const r50 = v => Math.round(v / 10) * 10;
-  const rows = Object.entries(spent).map(([cat, s]) => {
-    const rule = CUT_TIPS.find(r => r.rx.test(cat)) || {cut: .3, tips: ['לעצור קניות לא מתוכננות עד סוף המחזור', 'לבדוק בתנועות על מה הלך פה הכסף']};
-    const pace = s / daysGone, ahead = pace * daysLeft, save = r50(ahead * rule.cut);
-    return {cat, spent: s, n: n[cat], pace, ahead, save, cut: rule.cut, tips: rule.tips, B: V.B[cat] || 0};
-  }).filter(r => r.ahead >= 40).sort((a, b) => b.save - a.save).slice(0, 4);
-  if (!rows.length) return null;
-  const total = rows.reduce((a, r) => a + r.save, 0), minB = cf.min?.bal ?? cf.now;
-  return {rows, total, daysLeft, end, minB, now: cf.now, level: g?.level || 'yellow'};
+  const cf = cashflow(), minB = cf.min?.bal ?? cf.now;
+  let snap = LS.get('ecSnap', null);
+  if (!snap || snap.cycle !== cur) {
+    let g = null; try { g = geoStatus(); } catch (e) {}
+    const V = varLeft(), bad = (g && g.level !== 'green') || V.left <= 0 || (cf.now !== null && minB < 0);
+    if (!bad) return null;
+    // מתחילים מאתמול - הנתונים של היום עוד לא נכנסו
+    const base = addDays(today, -1), gone = Math.max(ddiff(start, base) + 1, 1), spent = {};
+    inMonth(cur).filter(t => isVar(t) && t.date <= base).forEach(t => spent[t.cat] = (spent[t.cat] || 0) - t.amount);
+    const rows = Object.entries(spent).map(([cat, v]) => { const pace = v / gone, cut = ecRule(cat).cut; return {cat, pace, cut, before: v, save: pace * daysLeft * cut}; })
+      .filter(r => r.pace * daysLeft >= 40).sort((a, b) => b.save - a.save).slice(0, 4);
+    if (!rows.length) return null;
+    snap = {cycle: cur, date: today, end, minB, rows}; LS.set('ecSnap', snap);
+  }
+  const rows = ecProgress(snap, today), goal = rows.reduce((a, r) => a + r.save, 0), saved = rows.reduce((a, r) => a + Math.max(r.saved, 0), 0);
+  return {snap, rows, goal, saved, daysLeft, end, minB, started: snap.date !== today, level: minB < 0 ? 'red' : 'yellow'};
 }
 function endCycleCard(){
   let d = null; try { d = endCycleData(); } catch (e) { return ''; }
   if (!d) return '';
-  const red = d.level === 'red';
+  const red = d.level === 'red', okN = d.rows.filter(r => r.ok).length;
   return `<div class="card" style="border:1px solid ${red ? 'rgba(255,107,122,.45)' : 'rgba(250,204,21,.4)'};background:linear-gradient(160deg,${red ? 'rgba(255,107,122,.12)' : 'rgba(250,204,21,.10)'},rgba(20,26,38,1) 65%)">
     <div style="font-weight:800;font-size:16px">${red ? '🧯' : '🛟'} ישורת אחרונה · עוד ${d.daysLeft} ימים עד ${dm(d.end)}</div>
-    <div class="muted" style="font-size:13px;line-height:1.6;margin:4px 0 10px">המצב לחוץ${d.minB !== null && d.minB < 0 ? ` (העו"ש צפוי לרדת עד ${sfmt(d.minB)})` : ''}. אם תמשיך באותו קצב - הנה איפה הכי קל לחתוך עד סוף המחזור:</div>
-    ${d.rows.map((r, i) => `<div class="ecrow" data-ec="${i}" style="padding:10px 0;border-top:1px solid var(--line);cursor:pointer">
+    <div class="muted" style="font-size:13px;line-height:1.6;margin:4px 0 10px">${d.started
+      ? `מאז ${dm(d.snap.date)}: <b style="color:${okN === d.rows.length ? 'var(--green)' : 'var(--text)'}">${okN} מתוך ${d.rows.length} בתוך היעד</b>${d.saved >= 10 ? ` · חסכת כבר <b class="num" style="color:var(--green)">${fmt(d.saved)}</b> מול הקצב הקודם` : ''} 💪`
+      : `המצב לחוץ${d.minB !== null && d.minB < 0 ? ` (העו"ש צפוי לרדת עד ${sfmt(d.minB)})` : ''}. הנה איפה הכי קל לחתוך עד סוף המחזור - ואני אעקוב אם עומדים בזה:`}</div>
+    ${d.rows.map((r, i) => `<div data-ec="${i}" style="padding:10px 0;border-top:1px solid var(--line);cursor:pointer">
       <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
-        <span>${CATS[r.cat]?.e || '📌'} <b>${esc(r.cat)}</b> <span style="font-size:12px;color:var(--dim)">· ${fmt(r.pace)} ליום</span></span>
-        <span style="color:var(--green);font-weight:700;font-size:13.5px">חוסך ~<span class="num">${fmt(r.save)}</span></span></div>
-      <div style="font-size:12.5px;color:var(--muted);margin-top:3px">עד עכשיו ${fmt(r.spent)} (${r.n} עסקאות) · בקצב הזה עוד ~${fmt(r.ahead)} · יעד: ${Math.round(r.cut * 100)}% פחות</div>
-      <div class="ectips" id="ect${i}" style="display:none;font-size:13px;line-height:1.7;margin-top:6px;background:var(--card2);border-radius:12px;padding:8px 10px">${r.tips.map(t => `• ${t}`).join('<br>')}</div>
+        <span>${d.started ? (r.ok ? '✅' : '⚠️') : CATS[r.cat]?.e || '📌'} <b>${esc(r.cat)}</b> <span style="font-size:12px;color:var(--dim)">· יעד ${Math.round(r.cut * 100)}% פחות</span></span>
+        <span class="num" style="font-weight:700;font-size:13.5px">${fmt(r.spent)} <span style="color:var(--dim);font-weight:400">/ ${fmt(r.allowedAll)}</span></span></div>
+      <div class="bar" style="height:6px;margin-top:6px"><div style="width:${Math.max(r.pct, 2)}%;background:${r.ok ? 'var(--green)' : 'var(--red)'}"></div></div>
+      <div style="font-size:12px;color:var(--muted);margin-top:4px">${d.started ? (r.ok ? `בתוך היעד · נשאר ${fmt(Math.max(r.allowedAll - r.spent, 0))} עד ${dm(d.end)}` : `מעל הקצב של היעד ב-${fmt(r.spent - r.allowedNow)} - עוד אפשר לתקן`) : `היה ${fmt(r.pace)} ליום · מותר עד ${dm(d.end)}: ${fmt(r.allowedAll)} · חוסך ~${fmt(r.save)}`}</div>
+      <div id="ect${i}" style="display:none;font-size:13px;line-height:1.7;margin-top:6px;background:var(--card2);border-radius:12px;padding:8px 10px">${r.tips.map(t => `• ${t}`).join('<br>')}</div>
     </div>`).join('')}
-    <div style="border-top:1px solid var(--line);padding-top:10px;font-size:13.5px;line-height:1.6">💡 ביחד זה <b class="num" style="color:var(--green)">${fmt(d.total)}</b> פחות עד ${dm(d.end)}${d.minB !== null && d.minB < 0 ? ` - המינוס הכי עמוק יהיה ${sfmt(Math.min(d.minB + d.total, 0))} במקום ${sfmt(d.minB)}` : ''}.<div style="font-size:12px;color:var(--dim)">לחץ על קטגוריה לטיפים</div></div>
+    <div style="border-top:1px solid var(--line);padding-top:10px;font-size:13.5px;line-height:1.6">🎯 היעד: <b class="num" style="color:var(--green)">${fmt(d.goal)}</b> פחות עד ${dm(d.end)}${d.minB !== null && d.minB < 0 ? ` - המינוס הכי עמוק יהיה ${sfmt(Math.min(d.minB + d.goal, 0))} במקום ${sfmt(d.minB)}` : ''}.<div style="font-size:12px;color:var(--dim)">לחץ על קטגוריה לטיפים · בסוף המחזור תקבל סיכום</div></div>
+  </div>`;
+}
+// סיכום אחרי שהמחזור נגמר - בימים הראשונים של המחזור החדש
+function endCycleRecapCard(){
+  const snap = LS.get('ecSnap', null), today = todayStr();
+  if (!snap || snap.cycle === monthKey(today) || LS.get('ecDone', '') === snap.cycle || ddiff(snap.end, today) > 6) return '';
+  const rows = ecProgress(snap, snap.end), okN = rows.filter(r => r.ok).length, saved = rows.reduce((a, r) => a + r.saved, 0);
+  const all = okN === rows.length, none = okN === 0;
+  return `<div class="card" style="border:1px solid ${all ? 'rgba(52,211,153,.45)' : 'var(--line)'}">
+    <div style="font-weight:800;font-size:16px">${all ? '🏆 עמדת ביעד!' : none ? '📉 הישורת האחרונה לא הלכה הפעם' : '👏 עמדת בחלק מהיעד'}</div>
+    <div class="muted" style="font-size:13px;margin:4px 0 8px;line-height:1.6">סיכום ${dm(snap.date)}-${dm(snap.end)}: ${okN} מתוך ${rows.length} קטגוריות בתוך היעד${saved > 0 ? ` · חסכת <b class="num" style="color:var(--green)">${fmt(saved)}</b> מול הקצב שהיה` : ''}.</div>
+    ${rows.map(r => `<div class="kv"><span>${r.ok ? '✅' : '❌'} ${esc(r.cat)}</span><span class="num">${fmt(r.spent)} <span style="color:var(--dim)">/ ${fmt(r.allowedAll)}</span></span></div>`).join('')}
+    <div style="font-size:12.5px;color:var(--muted);margin-top:8px">${all ? 'ככה בדיוק סוגרים מינוס - תמשיך עם זה גם במחזור הזה 💚' : none ? 'לא נורא - במחזור הזה מתחילים מחדש. כדאי לבנות תקציב שמתאים לקצב האמיתי.' : `הכי קשה היה ב${rows.filter(r => !r.ok).map(r => esc(r.cat)).join(', ')} - שווה תקציב קטן וקבוע שם במחזור הזה.`}</div>
+    <button class="btn ghost" data-act="ecdone" style="margin-top:10px">סגור</button>
   </div>`;
 }
 function safeTodayCard(){
@@ -2789,6 +2822,7 @@ document.addEventListener('click', e => {
   if (a === 'setlimits') sheetLimits();
   if (a === 'afford') { sheetAfford(); return; }
   if (a === 'setname') { sheetName(); return; }
+  if (a === 'ecdone') { const sn = LS.get('ecSnap', null); if (sn) LS.set('ecDone', sn.cycle); render(); return; }
   if (a === 'nexttip') { state.tipOffset = (state.tipOffset || 0) + 1; render(); return; }
   if (a === 'savename') { LS.set('userName', $('nmIn').value.trim()); closeSheet(); render(); return; }
   if (a === 'backup') {
