@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.08-h';
+const APP_VERSION = '2026.12.08-i';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -2202,13 +2202,15 @@ function viewDebts(){
   const mk = monthKey(todayStr()), lastMk = inMonth(mk).some(t => t.cat === 'הלוואות') ? mk : prevMonth(mk);
   const det = {}; inMonth(lastMk).filter(t => t.cat === 'הלוואות' && t.amount < 0).forEach(t => { const x = det[t.description] = det[t.description] || {sum: 0, date: t.date}; x.sum -= t.amount; });
   const detTotal = Object.values(det).reduce((s, v) => s + v.sum, 0);
+  // הסכום בכותרת = אותו חישוב כמו הרשימה למטה (המחזור שנבחר)
+  const LC = fixedCycleItems(['הלוואות']), lcInc = effIncome(LC.cur);
   return `
   <div class="card hero">
     <div class="k">יתרת חובות</div>
     <div class="big num">${fmt(totalRem)}</div>
     ${totalMon ? `<span class="pill bad">החזר חודשי <span class="num">${fmt(totalMon)}</span></span>` : ''}
-    ${detTotal ? `<div class="stats" style="grid-template-columns:1fr 1fr"><div class="stat"><div class="k">החזרים ב${HEB_MONTHS[+lastMk.slice(5) - 1]}</div><div class="v num neg">${fmt(detTotal)}</div></div>
-      <div class="stat"><div class="k">מתוך ההכנסות</div><div class="v num">${sumInc(inMonth(lastMk)) ? Math.round(detTotal / sumInc(inMonth(lastMk)) * 100) + '%' : '—'}</div></div></div>` : ''}
+    ${LC.total ? `<div class="stats" style="grid-template-columns:1fr 1fr"><div class="stat"><div class="k">החזרים במחזור</div><div class="v num neg">${fmt(LC.total)}</div></div>
+      <div class="stat"><div class="k">מתוך ההכנסות</div><div class="v num">${lcInc ? Math.round(LC.total / lcInc * 100) + '%' : '—'}</div></div></div>` : ''}
   </div>
   <div class="card">
     <h3>ההלוואות שלי</h3>
