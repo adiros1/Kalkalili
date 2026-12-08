@@ -41,19 +41,21 @@ class BudgetWidget : AppWidgetProvider() {
                 val daysLeft = max(daysBetween(t, end) + 1, 1)
                 val perDay = max(left, 0.0) / daysLeft
                 if (left <= 0) {
-                    v.setTextViewText(R.id.w_label, "🛑 התקציב המשתנה נגמר")
+                    v.setTextViewText(R.id.w_label, "🛑 התקציב נגמר")
                     v.setTextViewText(R.id.w_today, "₪0"); v.setTextColor(R.id.w_today, 0xFFFF6B7A.toInt())
+                    v.setTextViewText(R.id.w_left, "חריגה במחזור: " + ils(-left))
                 } else {
-                    v.setTextViewText(R.id.w_label, "💚 מותר להוציא היום")
+                    v.setTextViewText(R.id.w_label, "💚 מותר היום")
                     v.setTextViewText(R.id.w_today, ils(perDay)); v.setTextColor(R.id.w_today, 0xFF34D399.toInt())
+                    v.setTextViewText(R.id.w_left, "נשאר במחזור: " + ils(left) + " · $daysLeft ימים")
                 }
-                v.setTextViewText(R.id.w_left, "נשאר במחזור: " + ils(left))
                 if (b.has("balance") && !b.isNull("balance")) {
                     val bal = b.optDouble("balance")
-                    v.setTextViewText(R.id.w_bal, "עו\"ש " + ils(bal)); v.setTextColor(R.id.w_bal, if (bal < 0) 0xFFFF6B7A.toInt() else 0xFFEEF2FA.toInt())
+                    v.setTextViewText(R.id.w_bal, "🏦 עו\"ש " + ils(bal) + (if (b.optInt("streak", 0) > 0) "  ·  🔥 " + b.optInt("streak") + " ימים בלי הוצאות" else ""))
                 }
+                v.setTextViewText(R.id.w_next, b.optString("nextCharge", ""))
                 val upd = p.getLong("lastSync", 0)
-                v.setTextViewText(R.id.w_upd, if (upd > 0) "עודכן " + SimpleDateFormat("dd/MM HH:mm", Locale.US).format(Date(upd)) + " · $daysLeft ימים עד ${end.substring(8)}/${end.substring(5, 7)}" else "")
+                v.setTextViewText(R.id.w_upd, if (upd > 0) "עודכן " + SimpleDateFormat("dd/MM HH:mm", Locale.US).format(Date(upd)) else "")
             }
             val m = AppWidgetManager.getInstance(c)
             m.updateAppWidget(ComponentName(c, BudgetWidget::class.java), v)

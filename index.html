@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.08-f';
+const APP_VERSION = '2026.12.08-g';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1597,13 +1597,16 @@ function nativeBrain(){
     varLeft: Math.round(V.left), balance: cf.now, budgets, map, seen,
     cardRx: CARD_CHARGE_RX.source, skipCats: [...FIXED_CATS, 'העברות', 'הכנסות', 'מזומן', 'הלוואות'],
     paydayBody: (parts.length ? '📌 לפני שמוציאים: ' + parts.join(' · ') + '.' : '📌 זה הרגע לחלק את הכסף לפני שהוא מתפזר.') + (s ? ` ואז ~${fmt(s.perDay)} ליום למחייה.` : ''),
-    weekAvg: Math.round(week), weeklyTip: (INSIGHTS[0]?.tip || '').slice(0, 140)};
+    weekAvg: Math.round(week), weeklyTip: (INSIGHTS[0]?.tip || '').slice(0, 140),
+    streak: streakInfo().streak, nextCharge: (() => { const ev = (cf.events || []).filter(e => e.amount < -50 && e.date >= today); if (!ev.length) return '';
+      const d = ev[0].date, same = ev.filter(e => e.date === d), tot = -same.reduce((a, e) => a + e.amount, 0);
+      return `📅 ${dm(d)} · ${same.length > 1 ? same.length + ' חיובים' : same[0].label.slice(0, 18)} ${fmt(tot)}`; })()};
 }
 let _geoLast = '';
 function syncNative(force){
   if (!NATIVE() || !state.cache) return;
   try {
-    const st = JSON.stringify(geoStatus()), pl = JSON.stringify(geoPlaces()), key = st + pl + (state.cache?.updated || '') + todayStr() + JSON.stringify(state.budgets);
+    const st = JSON.stringify(geoStatus()), pl = JSON.stringify(geoPlaces()), key = st + pl + (state.cache?.updated || '') + todayStr() + JSON.stringify(state.budgets) + JSON.stringify(state.plan) + state.manual.length + Object.keys(state.splits || {}).length;
     if (!force && key === _geoLast) return; _geoLast = key;
     KalkaliliNative.setStatus(st); KalkaliliNative.setPlaces(pl);
     if (KalkaliliNative.setBrain) KalkaliliNative.setBrain(JSON.stringify(nativeBrain()));
