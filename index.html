@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.08-a';
+const APP_VERSION = '2026.12.08-b';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -625,7 +625,11 @@ function cashflow(){
   // חיובים קבועים מהבנק (הלוואות, ביטוח, תקשורת...) שעוד לא ירדו.
   // לפי 45 הימים האחרונים (לא לפי מחזור), כדי שלא ייעלמו כשמשנים את תחילת המחזור
   {
-    const recent = TX.filter(t => t.isBank && t.amount < 0 && FIXED_CATS.includes(t.cat) && t.date <= today && t.date > addDays(today, -45));
+    // לא חוזים: משיכות מזומן (גם אם סומנו כשכירות) וקטגוריה שיש לה הוצאה ידנית קבועה (שכירות במזומן)
+    const WD = /משיכה מבנקט|כספומט|משיכת מזומן|\batm\b/i;
+    const manualCats = new Set(state.manual.filter(m => m.type === 'expense' && m.recurring).map(m => m.cat));
+    const recent = TX.filter(t => t.isBank && t.amount < 0 && FIXED_CATS.includes(t.cat) && t.date <= today && t.date > addDays(today, -45)
+      && !WD.test(t.description + ' ' + (t.memo || '')) && !manualCats.has(t.cat));
     const last = {}; recent.forEach(t => { if (!last[t.description] || t.date > last[t.description]) last[t.description] = t.date; });
     Object.entries(last).forEach(([desc, L]) => {
       // מקבצים חיובים של אותו שם סביב אותו יום (למשל 913 + 61)
