@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.08-g';
+const APP_VERSION = '2026.12.08-h';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -675,10 +675,12 @@ function depositCard(){
   const cashAfter = cb.bal + cashIn - cashOut;
   // סכומים מדויקים לשקל
   const needZero = Math.max(0, Math.ceil(-min.bal));
-  const lim = state.limits.bank || 0, needLimit = lim ? Math.max(0, Math.ceil(-min.bal - lim)) : 0;
+  // החריגה נבדקת על כל 30 הימים (גם חיובים אחרי ה-15, למשל ב-20 לחודש) - הפקדה אחת שמכסה את כולם
+  const minAll = cf.min && cf.min.bal < min.bal ? cf.min : min;
+  const lim = state.limits.bank || 0, needLimit = lim ? Math.max(0, Math.ceil(-minAll.bal - lim)) : 0;
   const canGive = Math.max(Math.floor(cashAfter), 0);
   // מתי צריך להפקיד: לפני היום הראשון שבו היתרה יורדת מתחת ליעד
-  const firstBelow = target => { let b = cf.now; if (b < target) return today; for (const e of cf.events.filter(e => e.date <= d15)) { b += e.amount; if (b < target) return e.date; } return null; };
+  const firstBelow = target => { let b = cf.now; if (b < target) return today; for (const e of cf.events) { b += e.amount; if (b < target) return e.date; } return null; };
   const by = d => !d ? '' : d <= today ? 'עד היום' : `עד ${dayLabel(addDays(d, -1))}`;
   const card = (title, sub, amt, accent) => `<div style="background:${accent ? 'rgba(255,107,122,.12)' : 'rgba(124,92,255,.12)'};border-radius:14px;padding:12px;margin-top:8px">
       <div style="font-weight:700;font-size:15px">${title}</div>
@@ -692,7 +694,7 @@ function depositCard(){
     if (needLimit) {
       const a = Math.min(needLimit, canGive);
       rec += card(`⚠️ חובה: להפקיד <span class="num">${fmt(a)}</span> ${by(firstBelow(-lim))}`,
-        a >= needLimit ? `בלי זה החשבון יחרוג מהמסגרת (${fmt(lim)}) ב-${fmt(needLimit)} - ואז חיובים עלולים לחזור, והריבית על החריגה גבוהה יותר.` : `<b style="color:var(--red)">המזומן לא מספיק - גם אחרי ההפקדה תהיה חריגה של ${fmt(needLimit - a)}.</b> כדאי לדבר עם הבנק על הגדלת מסגרת זמנית.`, a, true);
+        a >= needLimit ? `בלי זה החשבון יחרוג מהמסגרת (${fmt(lim)}) ב-${fmt(needLimit)}${minAll.date > d15 ? ` - כולל החיובים עד ${dm(minAll.date)}, כך שהפקדה אחת מכסה את כולם` : ''} - ואז חיובים עלולים לחזור, והריבית על החריגה גבוהה יותר.` : `<b style="color:var(--red)">המזומן לא מספיק - גם אחרי ההפקדה תהיה חריגה של ${fmt(needLimit - a)}.</b> כדאי לדבר עם הבנק על הגדלת מסגרת זמנית.`, a, true);
     }
     // 2. מומלץ: לסגור את המינוס כולו (חוסך ריבית), כמה שהמזומן מאפשר
     const full = Math.min(needZero, canGive);
