@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.08-c';
+const APP_VERSION = '2026.12.08-d';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1856,17 +1856,21 @@ function morningCard(){
   const cur = monthKey(today), end = addDays(cycleStartDate(nextMonth(cur)), -1), daysEnd = Math.round((new Date(end) - new Date(today)) / 864e5);
   const inc = nextIncome(), daysInc = inc ? Math.round((new Date(inc.date) - new Date(today)) / 864e5) : null;
   const lim = state.limits?.bank || 0, rate = (state.limits?.rate || 12) / 100;
-  const soon = (cf.events || []).filter(e => e.amount <= -300 && e.date <= addDays(today, 2)).sort((a, b) => a.date.localeCompare(b.date))[0];
+  // כל החיובים של היום הקרוב ביחד (למשל ב-10 לחודש: ישראכרט + כאל + פועלים)
+  const first = (cf.events || []).filter(e => e.amount <= -300 && e.date <= addDays(today, 2)).sort((a, b) => a.date.localeCompare(b.date))[0];
+  const sameDay = first ? (cf.events || []).filter(e => e.date === first.date && e.amount <= -50) : [];
+  const short = l => l.replace(/^חיוב\s*/, '').replace(/\s*בע"?מ/, '').trim().slice(0, 16);
+  const soon = first ? {date: first.date, amount: sameDay.reduce((a, e) => a + e.amount, 0), label: sameDay.length > 1 ? `${sameDay.length} חיובים (${sameDay.map(e => short(e.label)).join(', ')})` : first.label, n: sameDay.length} : null;
   const cashToday = manualOccurrences().filter(o => o.type === 'expense' && o.date === today)[0];
   const x = state.extras || LS.get('extras', {}), hol = (x.holidays || []).filter(z => z.date >= addDays(today, -7) && z.date <= addDays(today, 21))[0];
   const usd = x.usd && TX.some(t => t.currency && /USD|\$/.test(t.currency) && t.date > addDays(today, -60)) ? x.usd : null;
   // שמיים לפי המצב
   const sky = {green: ['#7CC3FF', '#CFE9FF', '☀️', 'שמשי'], yellow: ['#9AA8BE', '#D9E0EA', '⛅', 'מעונן חלקית'], red: ['#3A2D5C', '#6B5A8E', '⛈️', 'סוער']}[st.level || 'green'];
   const dark = st.level === 'red', ink = dark ? '#F4F1FF' : '#0B1A33', sub = dark ? '#D9D2F0' : '#2D3D5A';
-  const line = soon && soon.date === today ? `היום יורד: ${soon.label} ${fmt(-soon.amount)}`
+  const line = soon && soon.date === today ? `היום ${soon.n > 1 ? 'יורדים' : 'יורד'}: ${soon.label} ${fmt(-soon.amount)}`
     : cashToday ? `היום: ${cashToday.desc} במזומן ${fmt(cashToday.amount)} - ודא שהסכום בצד`
     : inc && daysInc === 0 ? `היום נכנסת ההכנסה 🎉 - קודם לחלק, אחר כך להוציא`
-    : soon ? `${soon.date === addDays(today, 1) ? 'מחר' : `ב-${dm(soon.date)}`} יורד: ${soon.label} ${fmt(-soon.amount)} - שים לב לעו"ש`
+    : soon ? `${soon.date === addDays(today, 1) ? 'מחר' : `ב-${dm(soon.date)}`} ${soon.n > 1 ? 'יורדים' : 'יורד'}: ${soon.label}, סה"כ ${fmt(-soon.amount)} - שים לב לעו"ש`
     : st.level === 'red' ? 'היום: רק הכרחי. כל שקל שלא יוצא מקטין את המינוס 🙏'
     : s && s.todayLeft > 0 ? (k.streak >= 1 ? `היום: יום בלי הוצאות = רצף ${k.streak + 1} 🔥` : `היום מותר ${fmt(s.todayLeft)} - תהנה בחכמה 😊`)
     : 'היום: יום בלי הוצאות 💪';
@@ -1877,7 +1881,7 @@ function morningCard(){
     chip('🔥', 'רצף', `${k.streak} ימים`, k.streak >= 3 ? A : ink),
     cf.now !== null && cf.now < 0 && lim ? chip('💳', 'מסגרת', `${Math.round(-cf.now / lim * 100)}%`, -cf.now / lim > .85 ? R : -cf.now / lim > .6 ? A : G) : '',
     cf.now !== null && cf.now < 0 ? chip('💸', 'ריבית', `~${fmt(-cf.now * rate / 365)} ליום`, A) : '',
-    soon && soon.date !== today ? chip('📅', dm(soon.date), `${soon.label.slice(0, 14)} ${fmt(-soon.amount)}`) : '',
+    soon && soon.date !== today ? chip('📅', dm(soon.date), `${soon.n > 1 ? soon.n + ' חיובים' : short(soon.label)} ${fmt(-soon.amount)}`) : '',
     hol ? chip('🕎', hol.date <= today ? `${hol.key} עכשיו` : `${hol.key} בעוד ${Math.round((new Date(hol.date) - new Date(today)) / 864e5)} ימים`, '') : '',
     usd ? chip('💵', 'דולר', `₪${usd.toFixed(2)}`) : '',
   ].filter(Boolean).join('');
