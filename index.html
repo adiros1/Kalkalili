@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.08-e';
+const APP_VERSION = '2026.12.08-f';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1848,6 +1848,33 @@ function nextIncome(){
   manualOccurrences().filter(o => o.type === 'income' && o.date >= today).forEach(o => list.push({date: o.date, amount: o.amount, label: o.desc}));
   return list.sort((a, b) => a.date.localeCompare(b.date))[0] || null;
 }
+// טיפ יומי: מתחלף כל יום. לסירוגין - טיפ אישי מהמאמן (לפי הנתונים שלך) וטיפ כללי
+const GEN_TIPS = [
+  ['⏳', 'כלל 24 השעות: רוצה משהו שלא תכננת? חכה יום. ברוב הפעמים הרצון עובר.'],
+  ['🛒', 'רשימת קניות לפני הסופר חוסכת בממוצע 15%-20%. ולא קונים רעבים.'],
+  ['📱', 'עבור על המנויים פעם בחודש. כל מנוי שלא השתמשת בו = ×12 בשנה.'],
+  ['💳', 'חיוב בכרטיס מרגיש פחות "כסף אמיתי". נסה שבוע עם תקציב מזומן למשתנות.'],
+  ['🍳', 'ארוחה מהבית במקום משלוח = ~₪50 חיסכון. פעמיים בשבוע = ₪400 בחודש.'],
+  ['🏦', 'ריבית מינוס היא מההלוואות היקרות שיש. כל שקל שמקטין אותה - הוא "תשואה" בטוחה.'],
+  ['🎯', 'חיסכון עובד הכי טוב כשהוא יוצא ראשון - ביום שהכסף נכנס, לא ממה שנשאר בסוף.'],
+  ['🧾', 'קניות קטנות "על הדרך" הן הדליפה הכי גדולה. 10 קפה בשבוע = ₪500 בחודש.'],
+  ['📞', 'שיחה אחת לחברת הסלולר/אינטרנט עם "אני שוקל לעזוב" - בדרך כלל שווה הנחה.'],
+  ['⛽', 'אפליקציות ומועדוני דלק נותנים 5%-7% הנחה. על ₪800 בחודש זה ~₪50.'],
+  ['🎁', 'מתנות לחגים ואירועים - קבע סכום מראש לכל אחד, לפני שנכנסים לחנות.'],
+  ['🔁', 'פריסת תשלומים "בלי ריבית" עדיין תופסת כסף מחודשים עתידיים. ספור אותה כהוצאה של עכשיו.'],
+  ['🌙', 'הזמנות בלילה הן הכי אימפולסיביות. מחק את אפליקציית המשלוחים מהמסך הראשי.'],
+  ['📊', 'מה שנמדד - משתפר. רק לפתוח את האפליקציה כל בוקר כבר מוריד הוצאות.'],
+  ['🛍️', 'סייל זה חיסכון רק אם התכוונת לקנות את זה גם בלי הסייל.'],
+  ['💡', 'חשמל: מזגן על 24-25 מעלות במקום 20 חוסך הרבה בחשבון הדו-חודשי.'],
+  ['🥡', 'בישול כפול פעם אחת = ארוחה מוכנה למחר. פחות פיתוי להזמין.'],
+  ['🤝', 'החזרים קטנים לחברים (ביט) מצטברים. רשום אותם כדי לראות לאן הם הולכים.'],
+];
+function dailyTip(){
+  const day = Math.floor(Date.now() / 864e5) + (state.tipOffset || 0);
+  const mine = (INSIGHTS || []).filter(i => i.tip).map(i => [i.icon || '💡', i.tip]);
+  const pool = day % 2 && mine.length ? mine : GEN_TIPS;
+  return pool[Math.floor(day / 2) % pool.length];
+}
 function morningCard(){
   const today = todayStr(), h = new Date().getHours(), name = LS.get('userName', '');
   const hello = h < 5 ? 'לילה טוב' : h < 12 ? 'בוקר טוב' : h < 17 ? 'צהריים טובים' : h < 22 ? 'ערב טוב' : 'לילה טוב';
@@ -1894,7 +1921,9 @@ function morningCard(){
         <div style="text-align:center;flex:1">
           <div style="font-size:22px;font-weight:800;color:${ink}">${hello}${name ? ', ' + esc(name) : ''}</div>
           <div data-mc="weather" style="cursor:pointer;font-size:13px;font-weight:700;color:${ink};margin-top:2px">${sky[2]} מזג אוויר כלכלי: ${sky[3]} ›</div>
-          <div ${soon ? 'data-mc="charges"' : ''} style="cursor:pointer;font-size:13.5px;color:${sub};margin-top:4px;line-height:1.5">${esc(line)}${soon ? ' ›' : ''}</div>
+          ${(() => { const [ti, tt] = dailyTip(); return `<div data-act="nexttip" style="cursor:pointer;margin-top:8px;background:rgba(255,255,255,${dark ? '.12' : '.5'});border-radius:14px;padding:8px 10px;text-align:right">
+            <div style="font-size:11px;font-weight:700;color:${sub};letter-spacing:.3px">💡 הטיפ של היום <span style="font-weight:400;opacity:.8">· הקש לעוד ↻</span></div>
+            <div style="font-size:13px;color:${ink};line-height:1.5;margin-top:2px">${ti} ${esc(tt)}</div></div>`; })()}
           ${!name ? '<div data-act="setname" style="font-size:11.5px;color:' + sub + ';text-decoration:underline;margin-top:3px;cursor:pointer">✏️ איך לקרוא לך?</div>' : ''}
         </div>
         <div data-mc="cycle" style="cursor:pointer;text-align:center;min-width:64px"><div style="font-size:24px">🌇</div><div style="font-weight:800;color:${ink}"><span class="num">${daysEnd}</span> ימים</div><div style="font-size:10.5px;color:${sub}">לסוף המחזור · ${dm(end)}</div></div>
@@ -2706,6 +2735,7 @@ document.addEventListener('click', e => {
   if (a === 'setlimits') sheetLimits();
   if (a === 'afford') { sheetAfford(); return; }
   if (a === 'setname') { sheetName(); return; }
+  if (a === 'nexttip') { state.tipOffset = (state.tipOffset || 0) + 1; render(); return; }
   if (a === 'savename') { LS.set('userName', $('nmIn').value.trim()); closeSheet(); render(); return; }
   if (a === 'backup') {
     // כל ההגדרות (בלי מטמון התנועות - הוא נטען מחדש מהגיליון)
