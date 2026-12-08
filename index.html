@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.08-d';
+const APP_VERSION = '2026.12.08-e';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1874,35 +1874,109 @@ function morningCard(){
     : st.level === 'red' ? 'היום: רק הכרחי. כל שקל שלא יוצא מקטין את המינוס 🙏'
     : s && s.todayLeft > 0 ? (k.streak >= 1 ? `היום: יום בלי הוצאות = רצף ${k.streak + 1} 🔥` : `היום מותר ${fmt(s.todayLeft)} - תהנה בחכמה 😊`)
     : 'היום: יום בלי הוצאות 💪';
-  const chip = (icon, label, val, col) => `<span style="display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,${dark ? '.14' : '.62'});border-radius:999px;padding:6px 11px;font-size:12.5px;color:${ink};white-space:nowrap">${icon} ${label} <b style="color:${col || ink}">${val}</b></span>`;
+  state._md = {s, k, cf, inc, end, daysEnd, lim, rate, sameDay, first, hol, usd, st, cur};
+  const chip = (icon, label, val, col, key) => `<span ${key ? `data-mc="${key}"` : ''} style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,${dark ? '.14' : '.62'});border-radius:999px;padding:6px 11px;font-size:12.5px;color:${ink};white-space:nowrap">${icon} ${label} <b style="color:${col || ink}">${val}</b></span>`;
   const G = dark ? '#7CF2B6' : '#0A8F5A', R = dark ? '#FF9AA6' : '#C2283B', A = dark ? '#FFD27A' : '#B26B00';
   const chips = [
-    s ? (s.left <= 0 ? chip('🛑', 'מותר היום', '₪0', R) : chip('💚', 'מותר היום', fmt(Math.max(s.todayLeft, 0)), s.todayLeft > 0 ? G : R)) : '',
-    chip('🔥', 'רצף', `${k.streak} ימים`, k.streak >= 3 ? A : ink),
-    cf.now !== null && cf.now < 0 && lim ? chip('💳', 'מסגרת', `${Math.round(-cf.now / lim * 100)}%`, -cf.now / lim > .85 ? R : -cf.now / lim > .6 ? A : G) : '',
-    cf.now !== null && cf.now < 0 ? chip('💸', 'ריבית', `~${fmt(-cf.now * rate / 365)} ליום`, A) : '',
-    soon && soon.date !== today ? chip('📅', dm(soon.date), `${soon.n > 1 ? soon.n + ' חיובים' : short(soon.label)} ${fmt(-soon.amount)}`) : '',
-    hol ? chip('🕎', hol.date <= today ? `${hol.key} עכשיו` : `${hol.key} בעוד ${Math.round((new Date(hol.date) - new Date(today)) / 864e5)} ימים`, '') : '',
-    usd ? chip('💵', 'דולר', `₪${usd.toFixed(2)}`) : '',
+    s ? (s.left <= 0 ? chip('🛑', 'מותר היום', '₪0', R, 'today') : chip('💚', 'מותר היום', fmt(Math.max(s.todayLeft, 0)), s.todayLeft > 0 ? G : R, 'today')) : '',
+    chip('🔥', 'רצף', `${k.streak} ימים`, k.streak >= 3 ? A : ink, 'streak'),
+    cf.now !== null && cf.now < 0 && lim ? chip('💳', 'מסגרת', `${Math.round(-cf.now / lim * 100)}%`, -cf.now / lim > .85 ? R : -cf.now / lim > .6 ? A : G, 'limit') : '',
+    cf.now !== null && cf.now < 0 ? chip('💸', 'ריבית', `~${fmt(-cf.now * rate / 365)} ליום`, A, 'interest') : '',
+    soon && soon.date !== today ? chip('📅', dm(soon.date), `${soon.n > 1 ? soon.n + ' חיובים' : short(soon.label)} ${fmt(-soon.amount)}`, '', 'charges') : '',
+    hol ? chip('🕎', hol.date <= today ? `${hol.key} עכשיו` : `${hol.key} בעוד ${Math.round((new Date(hol.date) - new Date(today)) / 864e5)} ימים`, '', '', 'holiday') : '',
+    usd ? chip('💵', 'דולר', `₪${usd.toFixed(2)}`, '', 'usd') : '',
   ].filter(Boolean).join('');
   return `<div class="card" style="padding:0;overflow:hidden;border:none">
     <div style="position:relative;background:linear-gradient(180deg,${sky[0]},${sky[1]});padding:16px 16px 12px">
       ${dark ? '<div style="position:absolute;inset:0;background:radial-gradient(circle at 70% 20%,rgba(255,255,255,.18),transparent 40%)"></div>' : '<div style="position:absolute;left:-20px;top:30px;width:120px;height:40px;border-radius:40px;background:rgba(255,255,255,.55);filter:blur(2px)"></div><div style="position:absolute;right:30px;top:8px;width:90px;height:32px;border-radius:30px;background:rgba(255,255,255,.45);filter:blur(2px)"></div>'}
       <div style="position:relative;display:flex;align-items:center;justify-content:space-between;gap:8px">
-        <div style="text-align:center;min-width:64px"><div style="font-size:24px">🌅</div><div style="font-weight:800;color:${ink}">${inc ? (daysInc === 0 ? 'היום' : `<span class="num">${daysInc}</span> ימים`) : '—'}</div><div style="font-size:10.5px;color:${sub}">${inc ? 'להכנסה · ' + dm(inc.date) : 'הכנסה הבאה'}</div></div>
+        <div data-mc="income" style="cursor:pointer;text-align:center;min-width:64px"><div style="font-size:24px">🌅</div><div style="font-weight:800;color:${ink}">${inc ? (daysInc === 0 ? 'היום' : `<span class="num">${daysInc}</span> ימים`) : '—'}</div><div style="font-size:10.5px;color:${sub}">${inc ? 'להכנסה · ' + dm(inc.date) : 'הכנסה הבאה'}</div></div>
         <div style="text-align:center;flex:1">
           <div style="font-size:22px;font-weight:800;color:${ink}">${hello}${name ? ', ' + esc(name) : ''}</div>
-          <div style="font-size:13px;font-weight:700;color:${ink};margin-top:2px">${sky[2]} מזג אוויר כלכלי: ${sky[3]}</div>
-          <div style="font-size:13.5px;color:${sub};margin-top:4px;line-height:1.5">${esc(line)}</div>
+          <div data-mc="weather" style="cursor:pointer;font-size:13px;font-weight:700;color:${ink};margin-top:2px">${sky[2]} מזג אוויר כלכלי: ${sky[3]} ›</div>
+          <div ${soon ? 'data-mc="charges"' : ''} style="cursor:pointer;font-size:13.5px;color:${sub};margin-top:4px;line-height:1.5">${esc(line)}${soon ? ' ›' : ''}</div>
           ${!name ? '<div data-act="setname" style="font-size:11.5px;color:' + sub + ';text-decoration:underline;margin-top:3px;cursor:pointer">✏️ איך לקרוא לך?</div>' : ''}
         </div>
-        <div style="text-align:center;min-width:64px"><div style="font-size:24px">🌇</div><div style="font-weight:800;color:${ink}"><span class="num">${daysEnd}</span> ימים</div><div style="font-size:10.5px;color:${sub}">לסוף המחזור · ${dm(end)}</div></div>
+        <div data-mc="cycle" style="cursor:pointer;text-align:center;min-width:64px"><div style="font-size:24px">🌇</div><div style="font-weight:800;color:${ink}"><span class="num">${daysEnd}</span> ימים</div><div style="font-size:10.5px;color:${sub}">לסוף המחזור · ${dm(end)}</div></div>
       </div>
     </div>
     <div style="background:linear-gradient(180deg,${sky[1]},${dark ? '#4A3E66' : '#FFF4E3'});padding:10px 12px 12px;display:flex;flex-wrap:wrap;gap:7px;justify-content:center">${chips}</div>
     ${hol && HOLI_TIPS[hol.key] ? `<div style="background:var(--card2);padding:9px 14px;font-size:12.5px;color:var(--muted)">🕎 ${esc(hol.key)}: ${HOLI_TIPS[hol.key]}. שווה לקבוע סכום מראש - <span data-act="afford" style="color:var(--accent2);cursor:pointer">בדוק אם זה בתקציב</span></div>` : ''}
     <div style="padding:10px 12px;background:var(--card)"><button class="btn ghost" data-act="afford" style="margin:0">🤔 האם אני יכול להרשות לעצמי?</button></div>
   </div>`;
+}
+// פירוט לכל בועה בכרטיס הבוקר
+function sheetMorning(key){
+  const m = state._md || {}, today = todayStr(), cf = m.cf || cashflow();
+  const kv = (a, b, col) => `<div class="kv"><span>${a}</span><b class="num" style="${col ? 'color:' + col : ''}">${b}</b></div>`;
+  const evRow = e => `<div class="kv"><span>${e.amount > 0 ? '💰' : e.kind === 'card' ? '💳' : '🏦'} ${esc(e.label)}<div style="font-size:11.5px;color:var(--dim)">${dayLabel(e.date)} · יתרה אחרי: <span class="num" style="color:${e.bal < 0 ? 'var(--red)' : 'var(--green)'}">${sfmt(e.bal)}</span></div></span><b class="num" style="color:${e.amount > 0 ? 'var(--green)' : 'var(--text)'}">${e.amount > 0 ? '+' : ''}${sfmt(e.amount)}</b></div>`;
+  let html = '';
+  if (key === 'charges' && m.first) {
+    const evs = (cf.events || []).filter(e => e.date === m.first.date), tot = evs.reduce((a, e) => a + e.amount, 0);
+    html = `<h2>📅 ${dayLabel(m.first.date)}</h2><div class="muted">מה יורד מהבנק ביום הזה</div>
+      <div class="num" style="font-size:28px;font-weight:800;margin:8px 0">${sfmt(tot)}</div>${evs.map(evRow).join('')}
+      <div class="muted" style="margin-top:10px">יתרה לפני: <span class="num">${sfmt((evs[0]?.bal ?? 0) - (evs[0]?.amount ?? 0))}</span> · אחרי: <span class="num" style="color:${evs[evs.length - 1]?.bal < 0 ? 'var(--red)' : 'var(--green)'}">${sfmt(evs[evs.length - 1]?.bal ?? 0)}</span></div>
+      <button class="btn ghost" data-mc="flow" style="margin-top:12px">כל התזרים ל-30 יום ›</button>`;
+  } else if (key === 'flow') {
+    html = `<h2>🏦 תזרים 30 יום</h2>${kv('יתרה עכשיו', sfmt(cf.now ?? 0), cf.now < 0 ? 'var(--red)' : '')}${(cf.events || []).map(evRow).join('')}`;
+  } else if (key === 'today') {
+    const V = varLeft(), s = m.s;
+    html = `<h2>💚 מותר להוציא היום</h2>
+      ${s ? kv('מותר היום', fmt(Math.max(s.todayLeft, 0)), s.todayLeft > 0 ? 'var(--green)' : 'var(--red)') + kv('ממוצע ליום עד סוף המחזור', fmt(s.perDay)) + kv('הוצאת היום', fmt(s.spentToday)) + kv('נשאר להוצאות משתנות', sfmt(s.left), s.left < 0 ? 'var(--red)' : '') + kv('ימים עד ' + dm(s.end), s.daysLeft) : ''}
+      <div style="font-weight:700;margin:14px 0 4px">לפי קטגוריה</div>
+      ${V.cats.filter(c => V.B[c] > 0).sort((a, b) => (V.B[b] - (V.spent[b] || 0)) - (V.B[a] - (V.spent[a] || 0))).map(c => { const l = V.B[c] - (V.spent[c] || 0);
+        return `<div class="kv" data-catdetail="${esc(c)}" style="cursor:pointer"><span>${CATS[c]?.e || ''} ${esc(c)}<div class="bar" style="height:5px;margin-top:4px;width:140px"><div style="width:${Math.min((V.spent[c] || 0) / V.B[c] * 100, 100)}%;background:${l < 0 ? 'var(--red)' : 'var(--green)'}"></div></div></span><b class="num" style="color:${l < 0 ? 'var(--red)' : ''}">${l < 0 ? 'חריגה ' + fmt(-l) : 'נשאר ' + fmt(l)}</b></div>`; }).join('')}
+      <button class="btn ghost" data-act="afford" style="margin-top:12px">🤔 האם אני יכול להרשות לעצמי?</button>`;
+  } else if (key === 'streak') {
+    const cur = m.cur || monthKey(today), start = cycleStartDate(cur), days = new Set(TX.filter(isVar).map(t => t.date)), k = m.k || streakInfo();
+    const cells = []; for (let d = start; d <= addDays(cycleStartDate(nextMonth(cur)), -1); d = addDays(d, 1)) cells.push(d);
+    html = `<h2>🔥 ימים בלי הוצאות</h2>
+      ${kv('רצף נוכחי (ימים)', k.streak + ' 🔥', 'var(--amber)')}${kv('ימים בלי הוצאות החודש', k.count)}${kv('השיא (ימים)', k.best)}
+      <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:12px;direction:rtl">${cells.map(d => { const fut = d >= today, spent = days.has(d);
+        return `<div style="aspect-ratio:1;border-radius:10px;display:grid;place-items:center;font-size:12px;background:${fut ? 'var(--card2)' : spent ? 'rgba(255,107,122,.18)' : 'rgba(52,211,153,.22)'};color:${fut ? 'var(--dim)' : 'var(--text)'}">${+d.slice(8)}${!fut && !spent ? '<span style="font-size:10px">🔥</span>' : ''}</div>`; }).join('')}</div>
+      <div class="muted" style="margin-top:10px;font-size:12.5px">🟩 בלי הוצאות · 🟥 היו הוצאות (סופר, אוכל, קניות וכו' - לא קבועות). תגים: 🥈 3 ימים · 🥇 7 · 🏆 14. היום נספר אחרי הסנכרון של הערב.</div>`;
+  } else if (key === 'limit') {
+    const lim = m.lim || 0, used = cf.now < 0 ? -cf.now : 0;
+    html = `<h2>💳 ניצול מסגרת</h2>${kv('מינוס עכשיו', sfmt(cf.now))}${kv('מסגרת', fmt(lim))}${kv('ניצול', Math.round(used / lim * 100) + '%', used / lim > .85 ? 'var(--red)' : '')}${kv('נשאר במסגרת', fmt(Math.max(lim - used, 0)))}
+      ${kv('הנקודה הנמוכה הצפויה', sfmt(cf.min.bal) + ' · ' + dm(cf.min.date), cf.min.bal < -lim ? 'var(--red)' : '')}
+      ${cf.min.bal < -lim ? `<div class="pill bad" style="white-space:normal;margin-top:10px">⚠️ צפויה חריגה מהמסגרת ב-${fmt(-cf.min.bal - lim)} ב-${dm(cf.min.date)}. כדאי להפקיד לפני.</div>` : ''}
+      <button class="btn ghost" data-mc="flow" style="margin-top:12px">התזרים המלא ›</button>`;
+  } else if (key === 'interest') {
+    html = interestCard().replace('<div class="card">', '<div>').replace('<h3>', '<h2>').replace('</h3>', '</h2>');
+  } else if (key === 'holiday' && m.hol) {
+    const d = Math.round((new Date(m.hol.date) - new Date(today)) / 864e5);
+    html = `<h2>🕎 ${esc(m.hol.key)}</h2><div class="muted">${d <= 0 ? 'עכשיו' : 'בעוד ' + d + ' ימים · ' + dayLabel(m.hol.date)}</div>
+      <div style="margin:12px 0;line-height:1.7">💸 מה עולה כסף: ${HOLI_TIPS[m.hol.key] || ''}.<br>💡 קבע מראש סכום לחג, ותבדוק אם הוא נכנס בתקציב לפני שקונים.</div>
+      <button class="btn" data-act="afford">🤔 בדיקה: האם זה בתקציב?</button>`;
+  } else if (key === 'usd') {
+    const list = TX.filter(t => t.currency && /USD|\$/.test(t.currency) && t.date > addDays(today, -60));
+    html = `<h2>💵 שער הדולר</h2>${kv('היום', '₪' + (m.usd || 0).toFixed(3))}
+      <div class="muted" style="margin:8px 0">עסקאות בדולר ב-60 יום (${list.length}):</div>${list.slice(0, 12).map(t => kv(esc(t.description) + ' · ' + dm(t.date), (t.originalAmount ? Math.abs(t.originalAmount) + '$ · ' : '') + fmt(-t.amount))).join('')}
+      <div class="muted" style="font-size:12px;margin-top:8px">💡 בקנייה באתר בחו"ל - שלם בדולרים (לא בשקלים באתר), ההמרה של חברת האשראי לרוב זולה יותר.</div>`;
+  } else if (key === 'income') {
+    const list = []; try { const r = regularIncomeStatus(); if (r && !r.received) list.push({date: r.date, amount: r.amount, label: r.desc, how: '🏦 בנק'}); } catch (e) {}
+    manualOccurrences().filter(o => o.type === 'income' && o.date >= today).forEach(o => list.push({date: o.date, amount: o.amount, label: o.desc, how: o.method === 'cash' ? '💵 מזומן' : '🏦 בנק'}));
+    list.sort((a, b) => a.date.localeCompare(b.date));
+    html = `<h2>🌅 ההכנסות הקרובות</h2>${list.map(x => `<div class="kv"><span>${esc(x.label)}<div style="font-size:11.5px;color:var(--dim)">${dayLabel(x.date)} · ${x.how}</div></span><b class="num" style="color:var(--green)">+${fmt(x.amount)}</b></div>`).join('') || '<div class="muted">אין הכנסות קרובות רשומות</div>'}
+      <button class="btn ghost" data-tab="income" style="margin-top:12px">ללשונית ההכנסות ›</button>`;
+  } else if (key === 'cycle') {
+    const cur = m.cur || monthKey(today), mp = monthPlan(cur), V = varLeft(), F = fixedCycleItems(FIXED_CATS, cur);
+    html = `<h2>🌇 סוף המחזור · ${dm(m.end)}</h2><div class="muted">${cycleRange(cur)} · עוד ${m.daysEnd} ימים</div>
+      ${kv('הכנסות במחזור', fmt(mp.inc), 'var(--green)')}${kv('קבועות', fmt(F.total))}${kv('מזה עוד צפוי לרדת', fmt(Math.max(F.total - F.paid, 0)))}
+      ${kv('הוצאות משתנות עד עכשיו', fmt(V.used))}${kv('תקציב משתנות', fmt(V.budget))}${kv('נשאר במשתנות', sfmt(V.left), V.left < 0 ? 'var(--red)' : 'var(--green)')}
+      <button class="btn ghost" data-tab="budget" style="margin-top:12px">לתקציב ›</button>`;
+  } else if (key === 'weather') {
+    const st = m.st || {}, V = varLeft(), lim = m.lim || 0, why = [];
+    if (V.budget && V.left <= 0) why.push('🛑 התקציב המשתנה של המחזור נגמר');
+    else if (V.budget && V.left <= V.budget * .25) why.push(`🟡 נשארו רק ${fmt(V.left)} מתוך ${fmt(V.budget)} להוצאות משתנות`);
+    if (cf.now !== null && cf.now < 0) why.push(`🏦 העו"ש במינוס ${fmt(-cf.now)}${lim ? ` (${Math.round(-cf.now / lim * 100)}% מהמסגרת)` : ''}`);
+    if (cf.min && cf.min.bal < (cf.now ?? 0)) why.push(`📉 צפוי לרדת עד ${sfmt(cf.min.bal)} ב-${dm(cf.min.date)}`);
+    if (!why.length) why.push('☀️ התקציב בשליטה והעו"ש לא צפוי לרדת למינוס');
+    html = `<h2>${{green: '☀️ שמשי', yellow: '⛅ מעונן חלקית', red: '⛈️ סוער'}[st.level || 'green']}</h2><div class="muted">למה מזג האוויר הכלכלי כזה:</div>
+      ${why.map(w => `<div style="padding:9px 0;border-top:1px solid var(--line);font-size:14px">${w}</div>`).join('')}
+      <div class="muted" style="font-size:12px;margin-top:10px">☀️ הכול בתקציב · ⛅ צמוד לתקציב או מינוס צפוי · ⛈️ תקציב נגמר או מסגרת כמעט מלאה</div>`;
+  }
+  if (html) openSheet(html);
 }
 function sheetName(){
   openSheet(`<h2>👋 איך לקרוא לך?</h2><div class="field"><input id="nmIn" value="${esc(LS.get('userName', ''))}" placeholder="השם שלך"></div><button class="btn" data-act="savename">שמירה</button>`);
@@ -2491,7 +2565,7 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.split) { sheetSplit(d.split); return; }
@@ -2501,6 +2575,7 @@ document.addEventListener('click', e => {
     if (parts.length) state.splits[d.spsave] = parts; else delete state.splits[d.spsave];
     LS.set('splits', state.splits); processData(); closeSheet(); render(); toast('הפיצול נשמר ✓'); return; }
   if (d.spclear) { delete state.splits[d.spclear]; LS.set('splits', state.splits); processData(); closeSheet(); render(); toast('הפיצול בוטל'); return; }
+  if (d.mc) { sheetMorning(d.mc); return; }
   if (d.afcat) { $('sheet').dataset.afcat = d.afcat; $('sheet').querySelectorAll('[data-afcat]').forEach(b => b.classList.toggle('on', b === el)); affordCalc(); return; }
   if ((d.geo || d.geosale || d.geodel || d.gsdays || d.garad) && geoClick(el, d)) return;
   if (d.tab) { goTab(d.tab); return; }
