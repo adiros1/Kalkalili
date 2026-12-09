@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.09-h';
+const APP_VERSION = '2026.12.09-i';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -434,26 +434,20 @@ function paceChart(mk){
 
 // כרטיס הלוואות - כל ההחזרים החודשיים במקום אחד
 function loansCard(list){
-  const loans = list.filter(t => t.cat === 'הלוואות' && t.amount < 0);
-  if (!loans.length) return '';
-  const g = {};
-  loans.forEach(t => { const k = t.description; g[k] = g[k] || {sum: 0, acc: t.account, date: t.date}; g[k].sum -= t.amount; });
-  const rows = Object.entries(g).sort((a, b) => b[1].sum - a[1].sum);
-  const total = rows.reduce((s, [, v]) => s + v.sum, 0);
+  // אותו מקור כמו לשונית ההוצאות: לפי תאריך החיוב בפועל, כולל מה שעוד צפוי לרדת במחזור
+  const L = fixedCycleItems(['הלוואות'], state.month); if (!L.list.length) return '';
+  const inc = effIncome(state.month);
   return `<div class="card">
-    <h3>החזרי הלוואות החודש <a data-go="debts" data-sub="loans">ניהול</a></h3>
+    <h3>החזרי הלוואות במחזור <a data-go="debts" data-sub="loans">ניהול</a></h3>
     <div style="display:flex;align-items:center;gap:14px;margin-bottom:6px">
       <div class="ico" style="background:#F8717122;width:48px;height:48px;font-size:22px">🏦</div>
-      <div><div class="num" style="font-size:26px;font-weight:800">${fmt(total)}</div>
-      <div style="font-size:12.5px;color:var(--muted)">${rows.length} החזרים · ${list.length && sumInc(list) ? Math.round(total / sumInc(list) * 100) + '% מההכנסות' : ''}</div></div>
+      <div><div class="num" style="font-size:26px;font-weight:800">${fmt(L.total)}</div>
+      <div style="font-size:12.5px;color:var(--muted)">${L.list.length} החזרים · ירד ${fmt(L.paid)} · נשאר ${fmt(L.total - L.paid)}${inc ? ' · ' + Math.round(L.total / inc * 100) + '% מההכנסה' : ''}</div></div>
     </div>
-    ${rows.map(([d, v]) => `<div class="kv"><span>${esc(d)}<div style="font-size:12px;color:var(--dim)">${esc(accLabel(v.acc))} · חויב ב-<span class="num">${dm(v.date)}</span></div></span><b class="num">${fmt(v.sum)}</b></div>`).join('')}
-    <div class="kv" style="border-top:2px solid var(--line);font-size:16px"><b>סה"כ</b><b class="num" style="color:var(--red)">${fmt(total)}</b></div>
+    ${L.list.map(fixedRow).join('')}
+    <div class="kv" style="border-top:2px solid var(--line);font-size:16px"><b>סה"כ</b><b class="num" style="color:var(--red)">${fmt(L.total)}</b></div>
   </div>`;
 }
-
-// ---------- מסכים ----------
-// התראה כשמקור נתונים לא התעדכן (למשל הבנק מבקש קוד SMS בסנכרון האוטומטי)
 function staleCard(){
   const raw = state.cache?.transactions || []; if (!raw.length) return '';
   const today = todayStr(), last = {};
