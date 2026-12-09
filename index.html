@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.09-c';
+const APP_VERSION = '2026.12.09-d';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1600,6 +1600,8 @@ function nativeBrain(){
     cardRx: CARD_CHARGE_RX.source, skipCats: [...FIXED_CATS, 'העברות', 'הכנסות', 'מזומן', 'הלוואות'],
     paydayBody: (parts.length ? '📌 לפני שמוציאים: ' + parts.join(' · ') + '.' : '📌 זה הרגע לחלק את הכסף לפני שהוא מתפזר.') + (s ? ` ואז ~${fmt(s.perDay)} ליום למחייה.` : ''),
     weekAvg: Math.round(week), weeklyTip: (INSIGHTS[0]?.tip || '').slice(0, 140),
+    ec: (() => { try { const e = endCycleData(); if (!e) return null; const al = {}; e.snap.rows.forEach(r => al[r.cat] = Math.round(r.pace * (1 - r.cut)));
+      return {from: e.snap.date, end: e.snap.end, per: Math.round(e.daily.per), all: Math.round(e.daily.all), cats: al}; } catch (x) { return null; } })(),
     streak: streakInfo().streak, nextCharge: (() => { const ev = (cf.events || []).filter(e => e.amount < -50 && e.date >= today); if (!ev.length) return '';
       const d = ev[0].date, same = ev.filter(e => e.date === d), tot = -same.reduce((a, e) => a + e.amount, 0);
       return `📅 ${dm(d)} · ${same.length > 1 ? same.length + ' חיובים' : same[0].label.slice(0, 18)} ${fmt(tot)}`; })()};
@@ -1737,26 +1739,47 @@ function ecProgress(snap, upto){
     return {...r, tips: ecRule(r.cat).tips, spent, allowedNow, allowedAll, saved, ok: spent <= allowedNow + 1, pct: allowedAll ? Math.min(spent / allowedAll * 100, 100) : 100};
   });
 }
+// מעקב יומי: כמה מותר כל יום בקטגוריות של היעד, ומה קרה בכל יום
+function ecDaily(snap, today){
+  const cats = new Set(snap.rows.map(r => r.cat)), per = snap.rows.reduce((a, r) => a + r.pace * (1 - r.cut), 0);
+  const all = snap.rows.reduce((a, r) => a + r.pace * (1 - r.cut), 0) * (ddiff(snap.date, snap.end) + 1);
+  const byDay = {}; TX.filter(t => isVar(t) && cats.has(t.cat) && t.date >= snap.date && t.date <= snap.end).forEach(t => byDay[t.date] = (byDay[t.date] || 0) - t.amount);
+  const days = []; for (let d = snap.date; d <= snap.end; d = addDays(d, 1)) days.push({d, v: byDay[d] || 0, past: d < today, today: d === today});
+  const before = days.filter(x => x.past).reduce((a, x) => a + x.v, 0), todaySpent = byDay[today] || 0;
+  const left = ddiff(today, snap.end) + 1, todayAllow = Math.max(all - before, 0) / Math.max(left, 1);
+  const y = days.find(x => x.d === addDays(today, -1));
+  let streak = 0; for (let i = days.length - 1; i >= 0; i--) { if (!days[i].past) continue; if (days[i].v <= per + 1) streak++; else break; }
+  return {per, all, days, before, todaySpent, todayAllow, todayLeft: todayAllow - todaySpent, y, streak, good: days.filter(x => x.past && x.v <= per + 1).length, pastN: days.filter(x => x.past).length};
+}
+function ecFeedback(D){
+  const y = D.y, ta = fmt(D.todayAllow);
+  if (!y) return `📅 מהיום: עד <b class="num">${fmt(D.per)}</b> ליום בקטגוריות האלה. מחר תקבל פה פידבק על היום.`;
+  if (y.v === 0) return `🎉 אתמול: <b style="color:var(--green)">₪0</b> - יום מושלם!${D.streak >= 2 ? ` ${D.streak} ימים ברצף בתוך היעד 🔥` : ''} היום מותר עד <b class="num">${ta}</b>.`;
+  if (y.v <= D.per + 1) return `✅ אתמול: <b class="num">${fmt(y.v)}</b> מתוך ${fmt(D.per)} - בתוך היעד${D.streak >= 2 ? ` · ${D.streak} ימים ברצף 🔥` : ''}. היום מותר עד <b class="num">${ta}</b>.`;
+  return `⚠️ אתמול: <b class="num" style="color:var(--red)">${fmt(y.v)}</b> - ${fmt(y.v - D.per)} מעל היעד. כדי לאזן, היום עד <b class="num">${ta}</b>${D.todayAllow < D.per * .5 ? ' - יום בלי הוצאות יחזיר אותך למסלול 💪' : ''}.`;
+}
 function endCycleData(){
   const today = todayStr(), cur = monthKey(today), start = cycleStartDate(cur), end = addDays(cycleStartDate(nextMonth(cur)), -1);
   const daysLeft = ddiff(today, end) + 1, daysGone = Math.max(ddiff(start, today) + 1, 1);
   if (daysLeft > 12 || daysLeft < 1) return null;
   const cf = cashflow(), minB = cf.min?.bal ?? cf.now;
   let snap = LS.get('ecSnap', null);
-  if (!snap || snap.cycle !== cur) {
+  if (!snap || snap.cycle !== cur || snap.v !== 2) {
     let g = null; try { g = geoStatus(); } catch (e) {}
     const V = varLeft(), bad = (g && g.level !== 'green') || V.left <= 0 || (cf.now !== null && minB < 0);
     if (!bad) return null;
     // מתחילים מאתמול - הנתונים של היום עוד לא נכנסו
     const base = addDays(today, -1), gone = Math.max(ddiff(start, base) + 1, 1), spent = {};
-    inMonth(cur).filter(t => isVar(t) && t.date <= base).forEach(t => spent[t.cat] = (spent[t.cat] || 0) - t.amount);
+    // עסקה חד-פעמית גדולה (חשמל, מתנה) לא מייצגת קצב יומי
+    inMonth(cur).filter(t => isVar(t) && t.date <= base && -t.amount < 400).forEach(t => spent[t.cat] = (spent[t.cat] || 0) - t.amount);
     const rows = Object.entries(spent).map(([cat, v]) => { const pace = v / gone, cut = ecRule(cat).cut; return {cat, pace, cut, before: v, save: pace * daysLeft * cut}; })
       .filter(r => r.pace * daysLeft >= 40).sort((a, b) => b.save - a.save).slice(0, 4);
     if (!rows.length) return null;
-    snap = {cycle: cur, date: today, end, minB, rows}; LS.set('ecSnap', snap);
+    snap = {v: 2, cycle: cur, date: today, end, minB, rows}; LS.set('ecSnap', snap);
   }
+  const daily = ecDaily(snap, today);
   const rows = ecProgress(snap, today), goal = rows.reduce((a, r) => a + r.save, 0), saved = rows.reduce((a, r) => a + Math.max(r.saved, 0), 0);
-  return {snap, rows, goal, saved, daysLeft, end, minB, started: snap.date !== today, level: minB < 0 ? 'red' : 'yellow'};
+  return {snap, rows, goal, saved, daily, daysLeft, end, minB, started: snap.date !== today, level: minB < 0 ? 'red' : 'yellow'};
 }
 function endCycleCard(){
   let d = null; try { d = endCycleData(); } catch (e) { return ''; }
@@ -1767,6 +1790,18 @@ function endCycleCard(){
     <div class="muted" style="font-size:13px;line-height:1.6;margin:4px 0 10px">${d.started
       ? `מאז ${dm(d.snap.date)}: <b style="color:${okN === d.rows.length ? 'var(--green)' : 'var(--text)'}">${okN} מתוך ${d.rows.length} בתוך היעד</b>${d.saved >= 10 ? ` · חסכת כבר <b class="num" style="color:var(--green)">${fmt(d.saved)}</b> מול הקצב הקודם` : ''} 💪`
       : `המצב לחוץ${d.minB !== null && d.minB < 0 ? ` (העו"ש צפוי לרדת עד ${sfmt(d.minB)})` : ''}. הנה איפה הכי קל לחתוך עד סוף המחזור - ואני אעקוב אם עומדים בזה:`}</div>
+    ${(() => { const D = d.daily, mx = Math.max(D.per * 2, ...D.days.map(x => x.v), 1);
+      return `<div style="background:var(--card2);border-radius:14px;padding:10px 12px;margin-bottom:10px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:10px">
+        <div><div style="font-size:12px;color:var(--muted)">היום מותר בקטגוריות האלה</div>
+          <div class="num" style="font-size:28px;font-weight:800;line-height:1.15;color:${D.todayLeft > 0 ? 'var(--green)' : 'var(--red)'}">${fmt(Math.max(D.todayLeft, 0))}</div>
+          <div style="font-size:11.5px;color:var(--dim)">${D.todaySpent ? `הוצאת היום ${fmt(D.todaySpent)} מתוך ${fmt(D.todayAllow)}` : `יעד בסיס ${fmt(D.per)} ליום`}</div></div>
+        ${D.pastN ? `<div style="text-align:center;flex:none"><div class="num" style="font-weight:800;font-size:18px">${D.good}/${D.pastN}</div><div style="font-size:10.5px;color:var(--muted)">ימים<br>ביעד</div></div>` : ''}
+      </div>
+      <div style="display:flex;gap:4px;align-items:flex-end;height:46px;margin-top:10px;direction:ltr">${D.days.map(x => { const h = x.past || x.today ? Math.max(x.v / mx * 40, 4) : 4;
+        const col = x.today ? 'var(--accent)' : !x.past ? 'var(--line)' : x.v <= D.per + 1 ? 'var(--green)' : 'var(--red)';
+        return `<div title="${dm(x.d)} · ${fmt(x.v)}" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px"><div style="width:100%;height:${h}px;border-radius:4px 4px 2px 2px;background:${col}"></div><div style="font-size:9.5px;color:${x.today ? 'var(--text)' : 'var(--dim)'}">${+x.d.slice(8)}</div></div>`; }).join('')}</div>
+      <div style="font-size:13px;line-height:1.6;margin-top:8px">${ecFeedback(D)}</div></div>`; })()}
     ${d.rows.map((r, i) => `<div data-ec="${i}" style="padding:10px 0;border-top:1px solid var(--line);cursor:pointer">
       <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
         <span>${d.started ? (r.ok ? '✅' : '⚠️') : CATS[r.cat]?.e || '📌'} <b>${esc(r.cat)}</b> <span style="font-size:12px;color:var(--dim)">· יעד ${Math.round(r.cut * 100)}% פחות</span></span>

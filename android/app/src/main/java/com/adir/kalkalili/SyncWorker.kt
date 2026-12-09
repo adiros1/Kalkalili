@@ -47,7 +47,7 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
         val seen = HashSet<String>(); try { val a = JSONArray(p.getString("seen", "[]")); for (i in 0 until a.length()) seen.add(a.getString(i)) } catch (e: Exception) {}
         val fresh = (0 until txs.length()).map { txs.getJSONObject(it) }.filter { !seen.contains(key(it)) }
         p.edit().putLong("lastSync", System.currentTimeMillis()).apply()
-        if (fresh.isEmpty() || quiet) { weekly(c, b, txs, quiet); BudgetWidget.update(c); return Result.success() }
+        if (fresh.isEmpty() || quiet) { weekly(c, b, txs, quiet); daily(c, b, txs, quiet); BudgetWidget.update(c); return Result.success() }
 
         val cycleStart = b.optString("cycleStart")
         val cycleEnd = b.optString("cycleEnd")
@@ -96,6 +96,7 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
         val all = JSONArray(); seen.forEach { all.put(it) }; fresh.forEach { all.put(key(it)) }
         e.putString("seen", all.toString()).apply()
         weekly(c, b, txs, quiet)
+        daily(c, b, txs, quiet)
         BudgetWidget.update(c)
         return Result.success()
     }
@@ -122,5 +123,54 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
         val vs = if (avg > 0) (if (sum > avg * 1.1) " - ${((sum / avg - 1) * 100).roundToInt()}% מעל שבוע ממוצע" else if (sum < avg * 0.9) " - ${((1 - sum / avg) * 100).roundToInt()}% מתחת לשבוע ממוצע 👏" else " - בדיוק בממוצע") else ""
         Geo.show(c, 7900, "📊 השבוע שלך: " + BudgetWidget.ils(sum) + vs, "הכי הרבה: $top.\n" + b.optString("weeklyTip", "פתח את כלכלילי לראות את הפירוט."))
         p.edit().putInt("weekly", wk).apply()
+    }
+
+    // ישורת אחרונה במצב לחוץ - פידבק כל בוקר על אתמול + כמה מותר היום
+    private fun daily(c: Context, b: JSONObject, txs: JSONArray, quiet: Boolean) {
+        val ec = b.optJSONObject("ec") ?: return
+        val cal = Calendar.getInstance()
+        if (quiet || cal.get(Calendar.HOUR_OF_DAY) < 9 || !b.optBoolean("notify", true)) return
+        val f = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        val today = f.format(cal.time)
+        val y = f.format(java.util.Date(cal.timeInMillis - 86400000L))
+        val from = ec.optString("from")
+        val end = ec.optString("end")
+        if (y < from || y > end) return
+        val p = Geo.prefs(c)
+        if (p.getString("ecDay", "") == today) return
+        val cats = ec.optJSONObject("cats") ?: return
+        val map = b.optJSONObject("map") ?: JSONObject()
+        val cardRx = Regex(b.optString("cardRx", "כאל|ישראכרט"))
+        var ySum = 0.0
+        var before = 0.0
+        for (i in 0 until txs.length()) {
+            val t = txs.getJSONObject(i)
+            val amt = t.optDouble("amount")
+            val d = t.optString("description").trim()
+            val date = t.optString("date")
+            if (amt >= 0 || date < from || date >= today) continue
+            if (t.optString("account").contains("-") && cardRx.containsMatchIn(d)) continue
+            if (!cats.has(map.optString(d, ""))) continue
+            before += -amt
+            if (date == y) ySum += -amt
+        }
+        val per = ec.optDouble("per", 0.0)
+        val all = ec.optDouble("all", 0.0)
+        if (y == end) {
+            val ok = before <= all
+            Geo.show(c, 7950, if (ok) "🏆 עמדת ביעד של הישורת האחרונה!" else "🏁 הישורת האחרונה נגמרה",
+                "הוצאת " + BudgetWidget.ils(before) + " מתוך " + BudgetWidget.ils(all) + " שתכננו. פתח את כלכלילי לסיכום.")
+        } else {
+            val daysLeft = ((f.parse(end)!!.time - f.parse(today)!!.time) / 86400000L + 1).coerceAtLeast(1)
+            val allow = ((all - before).coerceAtLeast(0.0)) / daysLeft
+            val title = when {
+                ySum == 0.0 -> "🎉 אתמול: ₪0 - יום מושלם!"
+                ySum <= per + 1 -> "✅ אתמול: " + BudgetWidget.ils(ySum) + " - בתוך היעד"
+                else -> "⚠️ אתמול: " + BudgetWidget.ils(ySum) + " - " + BudgetWidget.ils(ySum - per) + " מעל היעד"
+            }
+            val body = "היום מותר עד " + BudgetWidget.ils(allow) + " ב" + cats.keys().asSequence().toList().joinToString(", ") + "." + (if (allow < per * 0.5) " יום בלי הוצאות יחזיר אותך למסלול 💪" else "")
+            Geo.show(c, 7950, title, body)
+        }
+        p.edit().putString("ecDay", today).apply()
     }
 }
