@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.09-d';
+const APP_VERSION = '2026.12.09-e';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1793,7 +1793,7 @@ function endCycleCard(){
     ${(() => { const D = d.daily, mx = Math.max(D.per * 2, ...D.days.map(x => x.v), 1);
       return `<div style="background:var(--card2);border-radius:14px;padding:10px 12px;margin-bottom:10px">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:10px">
-        <div><div style="font-size:12px;color:var(--muted)">היום מותר בקטגוריות האלה</div>
+        <div><div style="font-size:12px;color:var(--muted)">היום מותר - בכל הקטגוריות ביחד</div>
           <div class="num" style="font-size:28px;font-weight:800;line-height:1.15;color:${D.todayLeft > 0 ? 'var(--green)' : 'var(--red)'}">${fmt(Math.max(D.todayLeft, 0))}</div>
           <div style="font-size:11.5px;color:var(--dim)">${D.todaySpent ? `הוצאת היום ${fmt(D.todaySpent)} מתוך ${fmt(D.todayAllow)}` : `יעד בסיס ${fmt(D.per)} ליום`}</div></div>
         ${D.pastN ? `<div style="text-align:center;flex:none"><div class="num" style="font-weight:800;font-size:18px">${D.good}/${D.pastN}</div><div style="font-size:10.5px;color:var(--muted)">ימים<br>ביעד</div></div>` : ''}
@@ -1807,7 +1807,7 @@ function endCycleCard(){
         <span>${d.started ? (r.ok ? '✅' : '⚠️') : CATS[r.cat]?.e || '📌'} <b>${esc(r.cat)}</b> <span style="font-size:12px;color:var(--dim)">· יעד ${Math.round(r.cut * 100)}% פחות</span></span>
         <span class="num" style="font-weight:700;font-size:13.5px">${fmt(r.spent)} <span style="color:var(--dim);font-weight:400">/ ${fmt(r.allowedAll)}</span></span></div>
       <div class="bar" style="height:6px;margin-top:6px"><div style="width:${Math.max(r.pct, 2)}%;background:${r.ok ? 'var(--green)' : 'var(--red)'}"></div></div>
-      <div style="font-size:12px;color:var(--muted);margin-top:4px">${d.started ? (r.ok ? `בתוך היעד · נשאר ${fmt(Math.max(r.allowedAll - r.spent, 0))} עד ${dm(d.end)}` : `מעל הקצב של היעד ב-${fmt(r.spent - r.allowedNow)} - עוד אפשר לתקן`) : `היה ${fmt(r.pace)} ליום · מותר עד ${dm(d.end)}: ${fmt(r.allowedAll)} · חוסך ~${fmt(r.save)}`}</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:4px">${d.started ? (r.ok ? `בתוך היעד · נשאר ${fmt(Math.max(r.allowedAll - r.spent, 0))} עד ${dm(d.end)}` : `מעל הקצב של היעד ב-${fmt(r.spent - r.allowedNow)} - עוד אפשר לתקן`) : `ממוצע במחזור ${fmt(r.pace)} ליום ← היעד ${fmt(r.pace * (1 - r.cut))} ליום · חוסך ~${fmt(r.save)}`}</div>
       <div id="ect${i}" style="display:none;font-size:13px;line-height:1.7;margin-top:6px;background:var(--card2);border-radius:12px;padding:8px 10px">${r.tips.map(t => `• ${t}`).join('<br>')}</div>
     </div>`).join('')}
     <div style="border-top:1px solid var(--line);padding-top:10px;font-size:13.5px;line-height:1.6">🎯 היעד: <b class="num" style="color:var(--green)">${fmt(d.goal)}</b> פחות עד ${dm(d.end)}${d.minB !== null && d.minB < 0 ? ` - המינוס הכי עמוק יהיה ${sfmt(Math.min(d.minB + d.goal, 0))} במקום ${sfmt(d.minB)}` : ''}.<div style="font-size:12px;color:var(--dim)">לחץ על קטגוריה לטיפים · בסוף המחזור תקבל סיכום</div></div>
