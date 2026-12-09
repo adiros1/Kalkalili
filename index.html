@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.09-j';
+const APP_VERSION = '2026.12.09-k';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -540,13 +540,7 @@ function viewHome(){
     </div>`).join('')}` : '<div class="empty">אין הוצאות בחודש הזה</div>'}
   </div>
 
-  ${futureSum ? `<div class="card">
-    <h3>חיובים עתידיים</h3>
-    <div style="display:flex;justify-content:space-between;align-items:center">
-      <div><div style="font-size:26px;font-weight:800" class="num">${fmt(futureSum)}</div>
-      <div class="sub" style="color:var(--muted);font-size:12.5px">${future.length} תשלומים שעוד ירדו מהכרטיסים</div></div>
-      <div class="ico" style="background:#FBBF2422;width:48px;height:48px;font-size:22px">📅</div>
-    </div></div>` : ''}
+  ${isCur ? upcomingCard() : ''}
 
   <div class="card">
     <h3>תנועות אחרונות <a data-go="tx">הכל</a></h3>
@@ -2199,6 +2193,46 @@ function sheetHeroTx(mk){
     </div>
     <button class="btn" data-tab="tx" style="margin-top:14px">📋 לכל התנועות</button>`);
 }
+// ---------- 📅 חיובים קרובים (30 יום) - כרטיס בבית + דף פירוט ----------
+function upcomingData(){
+  const cf = cashflow(), today = todayStr(), horizon = cf.horizon;
+  const cash = manualOccurrences().filter(o => o.type === 'expense' && o.method === 'cash' && o.date > today && o.date <= horizon);
+  const days = {}; cf.events.forEach(e => (days[e.date] = days[e.date] || {date: e.date, ev: [], out: 0, inc: 0, bal: null}).ev.push(e));
+  Object.values(days).forEach(d => { d.out = -d.ev.filter(e => e.amount < 0).reduce((s, e) => s + e.amount, 0); d.inc = d.ev.filter(e => e.amount > 0).reduce((s, e) => s + e.amount, 0); d.bal = d.ev[d.ev.length - 1].bal; });
+  return {cf, cash, days: Object.values(days).sort((a, b) => a.date.localeCompare(b.date)), outSum: cf.outSum, cashSum: cash.reduce((s, o) => s + o.amount, 0)};
+}
+function upcomingCard(){
+  let U; try { U = upcomingData(); } catch (e) { return ''; }
+  const outDays = U.days.filter(d => d.out > 0); if (!outDays.length && !U.cash.length) return '';
+  return `<div class="card" data-act="upcoming" style="cursor:pointer">
+    <h3>📅 חיובים קרובים · 30 יום <a>פירוט ›</a></h3>
+    <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:10px">
+      <div><div class="num" style="font-size:26px;font-weight:800">${fmt(U.outSum)}</div>
+      <div style="font-size:12.5px;color:var(--muted)">יורדים מהעו"ש עד ${dm(U.cf.horizon)}${U.cashSum ? ` · ועוד ${fmt(U.cashSum)} במזומן` : ''}</div></div>
+      ${U.cf.now !== null ? `<div style="text-align:left"><div style="font-size:11.5px;color:var(--dim)">הכי נמוך</div><div class="num" style="font-weight:800;color:${U.cf.min.bal < 0 ? 'var(--red)' : 'var(--green)'}">${sfmt(U.cf.min.bal)}</div><div style="font-size:11px;color:var(--dim)">${dm(U.cf.min.date)}</div></div>` : ''}
+    </div>
+    <div style="margin-top:10px">${outDays.slice(0, 3).map(d => `<div class="kv"><span>${dayLabel(d.date)}<div style="font-size:11.5px;color:var(--dim)">${d.ev.filter(e => e.amount < 0).map(e => esc(e.label)).join(' · ').slice(0, 60)}</div></span><b class="num">${fmt(d.out)}</b></div>`).join('')}</div>
+    ${outDays.length > 3 ? `<div style="font-size:12px;color:var(--dim);margin-top:4px">ועוד ${outDays.length - 3} תאריכים ←</div>` : ''}
+  </div>`;
+}
+function sheetUpcoming(){
+  const U = upcomingData(), raw = state.cache?.transactions || [], KI = {card: '💳', fixed: '🏦', income: '💰'};
+  const billItems = (acc, d) => raw.filter(t => !String(t.account).includes('-') && t.chargeDate === d && accLabel(t.account) === acc.replace(/^חיוב /, '') && t.amount < 0).sort((a, b) => a.amount - b.amount);
+  let n = 0;
+  openSheet(`<h2>📅 חיובים קרובים</h2><div class="muted">${dm(todayStr())}–${dm(U.cf.horizon)} · לפי סדר הירידה מהחשבון</div>
+    <div class="stats" style="margin-top:8px">
+      <div class="stat"><div class="k">יורד מהעו"ש</div><div class="v num neg">${fmt(U.outSum)}</div></div>
+      <div class="stat"><div class="k">נכנס</div><div class="v num pos">${fmt(U.cf.inSum)}</div></div>
+      ${U.cf.now !== null ? `<div class="stat"><div class="k">הכי נמוך</div><div class="v num" style="color:${U.cf.min.bal < 0 ? 'var(--red)' : 'var(--green)'}">${sfmt(U.cf.min.bal)}</div></div>` : ''}</div>
+    <div style="margin-top:12px">${U.days.map(d => `<div style="padding:10px 0;border-bottom:1px solid var(--line)">
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><b>${dayLabel(d.date)}</b>${U.cf.now !== null ? `<span style="font-size:12px;color:${d.bal < 0 ? 'var(--red)' : 'var(--dim)'}">עו"ש אחרי: <span class="num">${sfmt(d.bal)}</span>${d.date === U.cf.min.date ? ' ⬇️ הכי נמוך' : ''}</span>` : ''}</div>
+      ${d.ev.map(e => { const items = e.kind === 'card' ? billItems(e.label, d.date) : [], id = 'upc' + (n++);
+        return `<div ${items.length ? `data-tog="${id}" style="cursor:pointer"` : ''}><div style="display:flex;justify-content:space-between;padding:5px 0 0;font-size:14px"><span>${KI[e.kind] || '•'} ${esc(e.label)}${items.length ? ` <span style="font-size:11.5px;color:var(--accent2)">${items.length} עסקאות ›</span>` : ''}</span><b class="num" style="color:${e.amount > 0 ? 'var(--green)' : 'var(--text)'}">${e.amount > 0 ? '+' : ''}${fmt(e.amount)}</b></div>
+          ${items.length ? `<div id="${id}" style="display:none;background:var(--card2);border-radius:12px;padding:6px 10px;margin-top:6px">${items.map(t => `<div style="display:flex;justify-content:space-between;font-size:12.5px;padding:3px 0;color:var(--muted)"><span>${esc(t.description)}${/מתוך/.test(t.memo || '') ? ` <span style="color:var(--dim)">(${esc((t.memo.match(/\d+ מתוך \d+/) || [''])[0])})</span>` : ''}</span><span class="num">${fmt(t.amount)}</span></div>`).join('')}</div>` : ''}</div>`; }).join('')}
+    </div>`).join('') || '<div class="empty">אין חיובים צפויים ב-30 הימים הקרובים</div>'}</div>
+    ${U.cash.length ? `<h3 style="margin:14px 0 4px">💵 במזומן (לא מהעו"ש)</h3>${U.cash.map(o => fline(`${esc(o.desc)} · ${dm(o.date)}`, fmt(o.amount))).join('')}` : ''}
+    <div style="font-size:12px;color:var(--dim);margin-top:12px;line-height:1.6">💡 חיובי כרטיס מחושבים מהעסקאות שכבר נקלטו. קניות חדשות עד מועד החיוב יגדילו אותם.</div>`);
+}
 function safeTodayCard(){
   let s = null; try { s = safeToday(); } catch (e) {}
   if (!s) {
@@ -3095,9 +3129,10 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
+  if (d.tog) { const x = $(d.tog); if (x) x.style.display = x.style.display === 'none' ? 'block' : 'none'; return; }
   if (d.hs) { ({inc: sheetHeroInc, bal: sheetHeroBal, tx: sheetHeroTx})[d.hs](state.month); return; }
   if (d.hsgo) { closeSheet(); state.tab = d.hsgo; render(); return; }
   if (d.worth) { const i = d.worth.lastIndexOf('|'), k = d.worth.slice(0, i); setWorth(k, +d.worth.slice(i + 1)); sheetTx(k); render(); return; }
@@ -3250,6 +3285,7 @@ document.addEventListener('click', e => {
   if (a === 'setlimits') sheetLimits();
   if (a === 'afford') { sheetAfford(); return; }
   if (a === 'ask') { sheetAsk(); return; }
+  if (a === 'upcoming') { sheetUpcoming(); return; }
   if (a === 'askgo') { askRun(); return; }
   if (a === 'rate') { sheetRate(); return; }
   if (a === 'roastmode') { const d0 = roastData(), m = state.roastMode || (d0.hype ? 'hype' : 'roast'); state.roastMode = m === 'roast' ? 'hype' : 'roast'; render(); return; }
