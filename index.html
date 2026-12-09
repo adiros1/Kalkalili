@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.09-g';
+const APP_VERSION = '2026.12.09-h';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -2190,7 +2190,7 @@ function subsCard(){
   const total = subs.reduce((s, x) => s + x.amt, 0), flags = subs.filter(x => x.up || x.dup);
   return `<div class="card"><h3>🛡️ שומר המנויים <span class="num" style="color:var(--text)">${fmt(total)}/חודש</span></h3>
     <div style="font-size:12.5px;color:var(--muted);margin:-4px 0 8px">= ${fmt(total * 12)} בשנה${flags.length ? ` · <b style="color:var(--amber)">${flags.length} לבדיקה</b>` : ''}</div>
-    ${subs.map(x => `<div class="kv"><span>${CATS[x.cat]?.e || ''} ${esc(x.name)}${x.up ? `<div style="font-size:12px;color:var(--amber)">⬆️ התייקר מ-${fmt(x.from)} ל-${fmt(x.to)}</div>` : ''}${x.dup ? `<div style="font-size:12px;color:var(--red)">⚠️ חויב יותר מפעם אחת בחודש</div>` : ''}</span><b class="num">${fmt(x.amt)}</b></div>`).join('')}
+    ${subs.map(x => `<div class="kv"><span>${CATS[x.cat]?.e || ''} ${esc(x.name)}${x.up ? `<div style="font-size:12px;color:var(--amber)">⬆️ התייקר מ-${fmt(x.up.from)} ל-${fmt(x.up.to)}</div>` : ''}${x.dup ? `<div style="font-size:12px;color:var(--red)">⚠️ חויב יותר מפעם אחת בחודש</div>` : ''}</span><b class="num">${fmt(x.amt)}</b></div>`).join('')}
     <div style="font-size:12px;color:var(--dim);margin-top:8px">💡 מנוי שלא השתמשת בו החודש? כל ביטול = ×12 בשנה.</div></div>`;
 }
 // איפה הסופר "זול" לך - לפי הקניות שלך
