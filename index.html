@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.09-e';
+const APP_VERSION = '2026.12.09-f';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -389,7 +389,7 @@ function txRow(t){
     <div class="ico" style="background:${c.c}22">${c.e}</div>
     <div class="grow">
       <div class="d">${esc(t.description)}${t.installment ? `<span class="tag">${t.installment}</span>` : ''}</div>
-      <div class="m">${t.note ? `📝 ${esc(t.note)} · ` : ''}${t.date > todayStr() ? '<b style="color:#FBBF24;font-weight:600">עתידי</b> · ' : ''}${esc(t.cat)} · ${esc(accLabel(t.account))}</div>
+      <div class="m">${worthOf(txKey(t)) === -1 ? '👎 · ' : worthOf(txKey(t)) === 1 ? '👍 · ' : ''}${tagsOf(txKey(t)).map(g => `<span style="color:var(--accent2)">#${esc(g)}</span> · `).join('')}${LS.get('refunds', {})[txKey(t)] && !LS.get('refunds', {})[txKey(t)].done ? '↩️ · ' : ''}${t.note ? `📝 ${esc(t.note)} · ` : ''}${t.date > todayStr() ? '<b style="color:#FBBF24;font-weight:600">עתידי</b> · ' : ''}${esc(t.cat)} · ${esc(accLabel(t.account))}</div>
     </div>
     <div class="a num ${t.amount > 0 ? 'in' : ''}">${t.amount > 0 ? '+' : ''}${fmt2(t.amount)}</div>
   </div>`;
@@ -505,6 +505,7 @@ function viewHome(){
   const askInc = state.plan && mk === monthKey(todayStr()) && !state.monthInc[mk];
   return `
   ${isCur ? morningCard() : ''}
+  ${isCur ? storyCard() + askCard() + refundsCard() : ''}
   ${apkUpdateCard()}
   ${isCur ? staleCard() : ''}
   ${askInc ? `<div class="card" style="border:1px solid #7C5CFF55">
@@ -563,7 +564,8 @@ function viewTx(){
   const q = state.search.trim().toLowerCase();
   let list = inMonth(state.month, true);
   if (state.catFilter) list = list.filter(t => t.cat === state.catFilter);
-  if (q) list = list.filter(t => (t.description + ' ' + t.memo + ' ' + t.cat + ' ' + t.note).toLowerCase().includes(q) || String(Math.abs(t.amount)).includes(q));
+  if (q.startsWith('#')) list = TX.filter(t => tagsOf(txKey(t)).some(g => g.toLowerCase().includes(q.slice(1))));
+  else if (q) list = list.filter(t => (t.description + ' ' + t.memo + ' ' + t.cat + ' ' + t.note + ' ' + tagsOf(txKey(t)).join(' ')).toLowerCase().includes(q) || String(Math.abs(t.amount)).includes(q));
   const cats = [...new Set(inMonth(state.month, true).map(t => t.cat))];
   const groups = {};
   list.forEach(t => (groups[t.date] = groups[t.date] || []).push(t));
@@ -1031,7 +1033,7 @@ const planBuffer = inc => Math.round(inc * (+(state.plan?.bufPct ?? 0)) / 100 / 
 const regIncome = mk => state.monthInc[mk]?.income ?? state.regInc?.amount ?? state.plan?.income ?? 0;
 const effIncome = mk => regIncome(mk) + manualIncome(mk);
 // תוכנית החודש: הכנסה -> קודם קבועות (כולל שכירות במזומן), כרית וחיסכון מתוכנן -> מה שנשאר להוצאות משתנות
-function monthPlan(mk){
+function monthPlan(mk, noRoll){
   const p = state.plan; if (!p) return {budgets: state.budgets, saving: 0, surplus: 0, inc: effIncome(mk), fixedSum: 0, buf: 0};
   const inc = effIncome(mk), fixedSum = Object.values(expectedFixed(mk)).reduce((a, b) => a + b, 0);
   // חיסכון וקיזוז יכולים להתחיל רק מהמחזור הבא (p.from)
@@ -1050,9 +1052,11 @@ function monthPlan(mk){
   if (f > 1 && extraTo !== 'budget') f = 1; // עודף לא מנפח את התקציב, אלא אם ביקשת
   const budgets = Object.fromEntries(Object.entries(state.budgets).filter(([c]) => !skip(c))
     .map(([c, v]) => [c, c === 'בלתי צפוי' ? buf : locked.has(c) ? v : Math.floor(v * f / 50) * 50]));
+  const carry = noRoll ? {} : rollCarry(mk);
+  Object.keys(carry).forEach(c => { if (c in budgets) budgets[c] = Math.max(budgets[c] + carry[c], 0); });
   const used = Object.values(budgets).reduce((a, b) => a + b, 0);
   const surplus = Math.max(inc - fixedSum - sav - pay - used, 0);
-  return {budgets, saving: sav, payoff: pay, surplus, inc, fixedSum, buf, short: avail < 0 ? -avail : 0};
+  return {budgets, carry, saving: sav, payoff: pay, surplus, inc, fixedSum, buf, short: avail < 0 ? -avail : 0};
 }
 const monthSaving = mk => monthPlan(mk).saving;
 const monthPayoff = mk => monthPlan(mk).payoff;
@@ -1144,11 +1148,12 @@ function viewBudget(){
     }).join('')}
   </div>` : ''}
   <div class="card">
-    <h3>הוצאות משתנות</h3>
+    <h3>הוצאות משתנות ${state.plan ? `<a data-act="rollover">${state.plan.rollover ? '♻️ מתגלגל: פעיל' : '♻️ תקציב מתגלגל'}</a>` : ''}</h3>
+    ${state.plan?.rollover ? `<div style="font-size:12.5px;color:var(--muted);margin:-6px 0 6px;line-height:1.5">מה שנשאר בקטגוריה עובר למחזור הבא, וחריגה מקטינה אותו${state.plan.rollFrom === state.month ? ' · מתחיל מהמחזור הבא' : ''}</div>` : ''}
     ${cats.map(c => {
-      const b = B[c] || 0, s = spent[c] || 0, p = b ? s / b : (s > 0 ? 2 : 0);
+      const b = B[c] || 0, s = spent[c] || 0, p = b ? s / b : (s > 0 ? 2 : 0), cr = (monthPlan(state.month).carry || {})[c] || 0;
       const col = p > 1 ? 'var(--red)' : p > .8 ? 'var(--amber)' : 'var(--green)';
-      const sub = b ? `${p > 1 ? '<span style="color:var(--red)">חריגה ' + fmt(s - b) + '</span> · ' : ''}מתוך <span class="num">${fmt(b)}</span>` : (s > 0 ? '<span style="color:var(--red)">אין תקציב החודש</span>' : 'אין תקציב');
+      const sub = b ? `${p > 1 ? '<span style="color:var(--red)">חריגה ' + fmt(s - b) + '</span> · ' : ''}מתוך <span class="num">${fmt(b)}</span>${cr ? ` <span style="color:${cr > 0 ? 'var(--green)' : 'var(--red)'}">♻️${cr > 0 ? '+' : '-'}${fmt(cr)}</span>` : ''}` : (s > 0 ? '<span style="color:var(--red)">אין תקציב החודש</span>' : 'אין תקציב');
       return `<div class="brow" data-catdetail="${esc(c)}" style="cursor:pointer">
         <div class="line1"><div class="ico" style="background:${CATS[c].c}22">${CATS[c].e}</div>
           <div class="grow"><div style="font-weight:600">${esc(c)} <span style="font-size:11px;color:var(--dim)">${b && p <= 1 ? Math.round(p * 100) + '%' : ''}</span></div>
@@ -1599,7 +1604,8 @@ function nativeBrain(){
     varLeft: Math.round(V.left), balance: cf.now, budgets, map, seen,
     cardRx: CARD_CHARGE_RX.source, skipCats: [...FIXED_CATS, 'העברות', 'הכנסות', 'מזומן', 'הלוואות'],
     paydayBody: (parts.length ? '📌 לפני שמוציאים: ' + parts.join(' · ') + '.' : '📌 זה הרגע לחלק את הכסף לפני שהוא מתפזר.') + (s ? ` ואז ~${fmt(s.perDay)} ליום למחייה.` : ''),
-    weekAvg: Math.round(week), weeklyTip: (INSIGHTS[0]?.tip || '').slice(0, 140),
+    weekAvg: Math.round(week), weeklyTip: (() => { try { const d = roastData(); return roastLines(d.hype ? 'hype' : 'roast')[0].replace(/<[^>]+>/g, '').slice(0, 160); } catch (e) { return (INSIGHTS[0]?.tip || '').slice(0, 140); } })(),
+    pushes: (() => { try { return pushPlan(); } catch (e) { return []; } })(),
     ec: (() => { try { const e = endCycleData(); if (!e) return null; const al = {}; e.snap.rows.forEach(r => al[r.cat] = Math.round(r.pace * (1 - r.cut)));
       return {from: e.snap.date, end: e.snap.end, per: Math.round(e.daily.per), all: Math.round(e.daily.all), cats: al}; } catch (x) { return null; } })(),
     streak: streakInfo().streak, nextCharge: (() => { const ev = (cf.events || []).filter(e => e.amount < -50 && e.date >= today); if (!ev.length) return '';
@@ -1826,6 +1832,285 @@ function endCycleRecapCard(){
     <div style="font-size:12.5px;color:var(--muted);margin-top:8px">${all ? 'ככה בדיוק סוגרים מינוס - תמשיך עם זה גם במחזור הזה 💚' : none ? 'לא נורא - במחזור הזה מתחילים מחדש. כדאי לבנות תקציב שמתאים לקצב האמיתי.' : `הכי קשה היה ב${rows.filter(r => !r.ok).map(r => esc(r.cat)).join(', ')} - שווה תקציב קטן וקבוע שם במחזור הזה.`}</div>
     <button class="btn ghost" data-act="ecdone" style="margin-top:10px">סגור</button>
   </div>`;
+}
+// =====================================================================
+// ---------- 👍👎 היה שווה? ----------
+const worthOf = key => LS.get('worth', {})[key] || 0;
+function setWorth(key, v){ const w = LS.get('worth', {}); if (w[key] === v) delete w[key]; else w[key] = v; LS.set('worth', w); }
+const worthBtns = key => { const w = worthOf(key);
+  const st = on => `flex:1;padding:10px;margin:0;${on ? 'background:var(--accent);color:#fff;border-color:transparent' : ''}`;
+  return `<div style="display:flex;gap:8px"><button class="btn ghost" data-worth="${esc(key)}|1" style="${st(w === 1)}">👍 שווה</button><button class="btn ghost" data-worth="${esc(key)}|-1" style="${st(w === -1)}">👎 לא היה שווה</button></div>`; };
+function worthCard(){
+  const cur = monthKey(todayStr()), w = LS.get('worth', {}), list = inMonth(cur).filter(isVar);
+  const bad = list.filter(t => w[txKey(t)] === -1), good = list.filter(t => w[txKey(t)] === 1);
+  const unrated = TX.filter(t => isVar(t) && t.date <= todayStr() && t.date > addDays(todayStr(), -10) && !w[txKey(t)]).length;
+  const badSum = bad.reduce((a, t) => a - t.amount, 0);
+  return `<div class="card">
+    <h3>👍👎 היה שווה? ${unrated ? `<a data-act="rate">לדרג (${unrated})</a>` : ''}</h3>
+    ${bad.length || good.length ? `<div class="stats" style="margin-top:0">
+      <div class="stat"><div class="k">👎 התחרטתי</div><div class="v num" style="color:var(--red)">${fmt(badSum)}</div></div>
+      <div class="stat"><div class="k">👍 היה שווה</div><div class="v num" style="color:var(--green)">${fmt(good.reduce((a, t) => a - t.amount, 0))}</div></div>
+      <div class="stat"><div class="k">דורגו</div><div class="v num">${bad.length + good.length}</div></div></div>
+      ${bad.length ? `<div style="font-size:13px;color:var(--muted);margin:8px 0 4px">${badSum >= 100 ? `💡 ${fmt(badSum)} שהלכו על דברים שלא היו שווים - זה הכסף הכי קל לחסוך במחזור הבא` : 'ההוצאות שלא היו שוות:'}</div>
+      ${bad.sort((a, b) => a.amount - b.amount).slice(0, 4).map(txRow).join('')}` : '<div class="muted" style="font-size:13px;margin-top:8px">עוד אין הוצאות שהתחרטת עליהן 👏</div>'}`
+    : `<div class="muted" style="font-size:13px;line-height:1.6">סמן על כל הוצאה אם היא הייתה שווה. בסוף המחזור תראה כמה כסף הלך על דברים שהתחרטת עליהם - שם הכי קל לחסוך.</div>
+      ${unrated ? `<button class="btn" data-act="rate" style="margin-top:10px">👍👎 לדרג את ההוצאות האחרונות</button>` : ''}`}
+  </div>`;
+}
+function sheetRate(){
+  const w = LS.get('worth', {}), list = TX.filter(t => isVar(t) && t.date <= todayStr() && t.date > addDays(todayStr(), -10) && !w[txKey(t)]).slice(0, 15);
+  openSheet(`<h2>👍👎 היה שווה?</h2><div class="muted">ההוצאות של 10 הימים האחרונים שעוד לא דירגת</div>
+    ${list.map(t => `<div class="raterow" style="padding:10px 0;border-bottom:1px solid var(--line)">
+      <div style="display:flex;justify-content:space-between;gap:10px"><span>${CATS[t.cat]?.e || ''} ${esc(t.description)}<div style="font-size:11.5px;color:var(--dim)">${dm(t.date)} · ${esc(t.cat)}</div></span><b class="num">${fmt(t.amount)}</b></div>
+      <div style="display:flex;gap:8px;margin-top:6px"><button class="btn ghost" data-rate="${esc(txKey(t))}|1" style="flex:1;padding:8px;margin:0">👍 שווה</button><button class="btn ghost" data-rate="${esc(txKey(t))}|-1" style="flex:1;padding:8px;margin:0">👎 לא שווה</button></div></div>`).join('') || '<div class="empty">דירגת הכל 🎉</div>'}`);
+}
+
+// ---------- 🏷️ תגיות ----------
+const tagsOf = key => LS.get('tags', {})[key] || [];
+const allTags = () => [...new Set(Object.values(LS.get('tags', {})).flat())];
+function tagTotals(){
+  const T = LS.get('tags', {}), out = {};
+  TX.forEach(t => (T[txKey(t)] || []).forEach(g => { const o = out[g] = out[g] || {g, sum: 0, n: 0, first: t.date, last: t.date};
+    o.sum -= t.amount; o.n++; if (t.date < o.first) o.first = t.date; if (t.date > o.last) o.last = t.date; }));
+  return Object.values(out).sort((a, b) => b.last.localeCompare(a.last));
+}
+function tagsCard(){
+  const tt = tagTotals();
+  return `<div class="card"><h3>🏷️ תגיות</h3>
+    ${tt.length ? tt.slice(0, 6).map(o => `<div class="kv" data-tagsheet="${esc(o.g)}" style="cursor:pointer"><span>#${esc(o.g)}<div style="font-size:11.5px;color:var(--dim)">${o.n} תנועות · ${dm(o.first)}${o.first !== o.last ? '-' + dm(o.last) : ''}</div></span><b class="num">${sfmt(-o.sum)}</b></div>`).join('')
+      : '<div class="muted" style="font-size:13px;line-height:1.6">תייג תנועות מכמה קטגוריות תחת שם אחד - למשל #אילת או #יום_הולדת - ותראה כמה עלה כל האירוע. לוחצים על תנועה ← תגית.</div>'}</div>`;
+}
+function sheetTag(g){
+  const T = LS.get('tags', {}), list = TX.filter(t => (T[txKey(t)] || []).includes(g));
+  const sum = list.reduce((a, t) => a - t.amount, 0), byC = {}; list.forEach(t => byC[t.cat] = (byC[t.cat] || 0) - t.amount);
+  openSheet(`<h2>#${esc(g)}</h2><div class="muted">${list.length} תנועות</div>
+    <div class="num" style="font-size:28px;font-weight:800;margin:8px 0">${sfmt(-sum)}</div>
+    ${Object.entries(byC).sort((a, b) => b[1] - a[1]).map(([c, v]) => fline(`${CATS[c]?.e || ''} ${esc(c)}`, sfmt(-v))).join('')}
+    <div style="margin-top:10px">${list.map(t => txRow(t).replace('<div class="m">', `<div class="m">${dm(t.date)} · `)).join('')}</div>`);
+}
+
+// ---------- ↩️ החזרים ----------
+const firstWord = s => (String(s).trim().split(/\s+/).find(w => w.length >= 3) || '').toLowerCase();
+function refundList(){
+  const R = LS.get('refunds', {});
+  return Object.entries(R).map(([key, r]) => {
+    const fw = firstWord(r.desc);
+    const hit = r.done ? null : TX.find(t => t.amount > 0 && t.date >= r.date && t.amount <= r.amt + 1 && (t.description.trim() === r.desc.trim() || (fw && t.description.toLowerCase().includes(fw))));
+    return {key, ...r, hit, days: ddiff(r.date, todayStr())};
+  }).sort((a, b) => a.date.localeCompare(b.date));
+}
+function refundsCard(){
+  const L = refundList().filter(r => !r.done); if (!L.length) return '';
+  return `<div class="card"><h3>↩️ מחכה להחזר</h3>
+    ${L.map(r => `<div class="kv" style="gap:10px"><span style="flex:1">${r.hit ? '✅' : r.days > 14 ? '⏰' : '⏳'} ${esc(r.desc)}
+      <div style="font-size:11.5px;color:${r.hit ? 'var(--green)' : r.days > 14 ? 'var(--red)' : 'var(--dim)'}">${r.hit ? `נראה שההחזר הגיע ב-${dm(r.hit.date)} (${fmt(r.hit.amount)})` : `${r.days} ימים מאז ${dm(r.date)}${r.days > 14 ? ' - שווה לברר!' : ''}`}</div></span>
+      <b class="num">${fmt(r.amt)}</b><button class="chip" data-refdone="${esc(r.key)}">${r.hit ? 'אישור ✓' : 'התקבל'}</button></div>`).join('')}
+  </div>`;
+}
+
+// ---------- ♻️ תקציב מתגלגל ----------
+// מה שנשאר (או חרג) בכל קטגוריה משתנה במחזור הקודם עובר למחזור הזה
+function rollCarry(mk){
+  const p = state.plan; if (!p?.rollover || !p.rollFrom || mk <= p.rollFrom) return {};
+  const prev = prevMonth(mk), base = monthPlan(prev, true).budgets, spent = Object.fromEntries(byCat(inMonth(prev))), out = {};
+  Object.entries(base).forEach(([c, b]) => { if (c === 'בלתי צפוי' || FIXED_CATS.includes(c) || c === 'מזומן' || !b) return;
+    const v = Math.round((b - (spent[c] || 0)) / 10) * 10; if (v) out[c] = Math.max(Math.min(v, b), -b); });
+  return out;
+}
+
+// ---------- 🔥 רוסט / הייפ שבועי ----------
+const PURCH_SKIP = /פריסה|קרדיט|הלוו/; // פריסת אשראי/הלוואה - לא "קנייה"
+function roastData(){
+  const today = todayStr(), from = addDays(today, -7), list = TX.filter(t => isVar(t) && t.date > from && t.date <= today);
+  const sum = list.reduce((a, t) => a - t.amount, 0);
+  const avg = TX.filter(t => isVar(t) && t.date > addDays(today, -63) && t.date <= from).reduce((a, t) => a - t.amount, 0) / 8;
+  const days = new Set(list.map(t => t.date)), zero = 7 - days.size;
+  const m = {}; list.filter(t => !PURCH_SKIP.test(t.description)).forEach(t => { const k = t.description.trim(); m[k] = m[k] || {k, n: 0, s: 0, cat: t.cat}; m[k].n++; m[k].s -= t.amount; });
+  const top = Object.values(m).sort((a, b) => b.s - a.s)[0], freq = Object.values(m).sort((a, b) => b.n - a.n)[0];
+  const deliv = list.filter(t => /wolt|וולט|תן ביס|10bis|משלוח/i.test(t.description)), night = list.filter(t => t.cat === 'אוכל בחוץ').length;
+  const big = list.filter(t => !PURCH_SKIP.test(t.description)).sort((a, b) => a.amount - b.amount)[0];
+  const w = LS.get('worth', {}), regret = list.filter(t => w[txKey(t)] === -1).reduce((a, t) => a - t.amount, 0);
+  return {sum, avg, zero, top, freq, deliv, night, big, regret, n: list.length, hype: avg ? sum <= avg * 0.9 : sum < 300};
+}
+function roastLines(mode){
+  const d = roastData(), L = [], pct = d.avg ? Math.round(Math.abs(d.sum / d.avg - 1) * 100) : 0;
+  if (!d.n) return mode === 'roast' ? ['😶 אין הוצאות השבוע. או שאתה נזיר, או שהסנכרון ישן. אני מקווה שהראשון.'] : ['🏆 שבוע שלם בלי הוצאות משתנות. אגדה. פשוט אגדה.'];
+  if (mode === 'roast') {
+    L.push(d.avg && d.sum > d.avg ? `🔥 ${fmt(d.sum)} השבוע - ${pct}% יותר משבוע רגיל. הארנק ביקש שאגיד לך שהוא עייף.` : `🔥 ${fmt(d.sum)} השבוע. לא רע... אבל אל תחשוב שלא ראיתי.`);
+    if (d.freq && d.freq.n >= 3) L.push(`🔁 ${esc(d.freq.k)} - ${d.freq.n} פעמים בשבוע. אתם כבר בקטע רציני? כי זה עולה לך ${fmt(d.freq.s)}.`);
+    if (d.deliv.length >= 2) L.push(`🛵 ${d.deliv.length} משלוחים. השליח כבר יודע את הקוד של הבניין, נכון?`);
+    if (d.big) L.push(`💸 ההוצאה הכי כבדה: ${esc(d.big.description)} ב-${fmt(d.big.amount)}. מקווה שזה היה שווה את זה.`);
+    if (d.regret) L.push(`👎 ${fmt(d.regret)} על דברים שאתה בעצמך אומר שלא היו שווים. אני רק מצטט.`);
+    if (d.zero <= 1) L.push(`📅 ${d.zero ? 'יום אחד' : 'אף יום'} בלי הוצאות. אולי שבוע הבא ננסה יום אחד שהכרטיס נח?`);
+  } else {
+    L.push(d.avg && d.sum <= d.avg ? `💚 ${fmt(d.sum)} השבוע - ${pct}% פחות משבוע רגיל. זה נקרא שליטה!` : `💪 ${fmt(d.sum)} השבוע. אולי לא שיא, אבל אתה עוקב - וזה הצעד הכי חשוב.`);
+    if (d.zero >= 2) L.push(`🔥 ${d.zero} ימים בלי אף הוצאה. כל יום כזה הוא כסף שנשאר אצלך.`);
+    if (d.top) L.push(`🎯 הכי הרבה הלך על ${esc(d.top.k)} (${fmt(d.top.s)}) - לפחות אתה יודע בדיוק לאן.`);
+    if (!d.deliv.length) L.push('🍳 אפס משלוחים השבוע. השף של הבית מקבל כוכב מישלן.');
+    if (d.avg && d.sum < d.avg) L.push(`🐷 אם כל שבוע ייראה ככה - זה ~${fmt((d.avg - d.sum) * 4.3)} פחות בחודש.`);
+  }
+  return L.slice(0, 4);
+}
+function roastCard(){
+  const d = roastData(), mode = state.roastMode || (d.hype ? 'hype' : 'roast');
+  return `<div class="card" id="roastCard" style="background:linear-gradient(150deg,${mode === 'roast' ? 'rgba(231,102,36,.14)' : 'rgba(52,211,153,.13)'},rgba(20,26,38,1) 70%)">
+    <h3>${mode === 'roast' ? '🔥 רוסט השבוע' : '🙌 הייפ השבוע'} <a data-act="roastmode">${mode === 'roast' ? 'תפרגן לי 🙌' : 'תרסט אותי 🔥'}</a></h3>
+    ${roastLines(mode).map(l => `<div style="font-size:13.5px;line-height:1.6;padding:5px 0">${l}</div>`).join('')}
+    <div style="font-size:11.5px;color:var(--dim);margin-top:4px">7 הימים האחרונים</div></div>`;
+}
+
+// ---------- 🎬 המחזור שלך (בסגנון ספוטיפיי) ----------
+function storyData(mk){
+  const list = inMonth(mk).filter(t => t.date <= todayStr()), exp = list.filter(t => t.amount < 0 && !EXP_SKIP(t.cat));
+  const out = exp.reduce((a, t) => a - t.amount, 0), inc = sumInc(list.filter(t => t.cat !== 'העברות'));
+  const cats = {}; exp.forEach(t => cats[t.cat] = (cats[t.cat] || 0) - t.amount);
+  const topC = Object.entries(cats).sort((a, b) => b[1] - a[1]);
+  const vm = {}; list.filter(t => isVar(t) && !PURCH_SKIP.test(t.description)).forEach(t => { const k = t.description.trim(); vm[k] = vm[k] || {k, n: 0, s: 0}; vm[k].n++; vm[k].s -= t.amount; });
+  const topM = Object.values(vm).sort((a, b) => b.s - a.s)[0], freq = Object.values(vm).sort((a, b) => b.n - a.n)[0];
+  const big = list.filter(t => isVar(t) && !PURCH_SKIP.test(t.description)).sort((a, b) => a.amount - b.amount)[0];
+  const start = cycleStartDate(mk), endD = addDays(cycleStartDate(nextMonth(mk)), -1), last = endD < todayStr() ? endD : addDays(todayStr(), -1);
+  const vdays = new Set(list.filter(isVar).map(t => t.date)); let zero = 0, best = 0, run = 0;
+  for (let d = start; d <= last; d = addDays(d, 1)) { if (vdays.has(d)) run = 0; else { zero++; run++; best = Math.max(best, run); } }
+  const prevOut = inMonth(prevMonth(mk)).filter(t => t.amount < 0 && !EXP_SKIP(t.cat)).reduce((a, t) => a - t.amount, 0);
+  const w = LS.get('worth', {}), regret = list.filter(t => w[txKey(t)] === -1).reduce((a, t) => a - t.amount, 0);
+  const days = ddiff(start, last) + 1;
+  return {mk, out, inc, topC, topM, freq, big, zero, best, prevOut, regret, days, done: endD < todayStr(), range: `${dm(start)}-${dm(endD)}`};
+}
+function storySlides(mk){
+  const d = storyData(mk), S = [], diff = d.prevOut ? d.out - d.prevOut : 0;
+  S.push({bg: '#7C5CFF', e: '🎬', t: 'המחזור שלך', b: `${d.range}<br>${d.done ? 'הנה איך הוא נראה' : `${d.days} ימים עד עכשיו`}`});
+  S.push({bg: '#338ced', e: '💸', t: fmt(d.out), b: `יצאו מהחשבון${d.inc ? `<br>ונכנסו <b>${fmt(d.inc)}</b>` : ''}<br><span style="opacity:.8">${d.inc ? (d.inc >= d.out ? '✅ נכנס יותר ממה שיצא' : `⚠️ יצא ${fmt(d.out - d.inc)} יותר ממה שנכנס`) : ''}</span>`});
+  if (d.topC[0]) S.push({bg: '#e76624', e: CATS[d.topC[0][0]]?.e || '📌', t: esc(d.topC[0][0]), b: `הקטגוריה מספר 1 שלך<br><b>${fmt(d.topC[0][1])}</b> · ${Math.round(d.topC[0][1] / d.out * 100)}% מההוצאות${d.topC[1] ? `<br><span style="opacity:.8">אחריה: ${esc(d.topC[1][0])} (${fmt(d.topC[1][1])})</span>` : ''}`});
+  if (d.freq && d.freq.n >= 3) S.push({bg: '#e24d8b', e: '❤️', t: esc(d.freq.k), b: `המקום שהכי אהבת<br>היית שם <b>${d.freq.n} פעמים</b><br>ביחד ${fmt(d.freq.s)}`});
+  if (d.big) S.push({bg: '#d28e05', e: '🧾', t: fmt(d.big.amount), b: `הקנייה הכי גדולה<br>${esc(d.big.description)} · ${dm(d.big.date)}`});
+  S.push({bg: '#00a888', e: d.best >= 3 ? '🔥' : '📅', t: `${d.zero} ימים`, b: `בלי אף הוצאה משתנה<br>השיא: <b>${d.best} ימים ברצף</b>`});
+  if (d.prevOut) S.push({bg: diff > 0 ? '#e24d8b' : '#00a888', e: diff > 0 ? '📈' : '📉', t: `${diff > 0 ? '+' : '-'}${fmt(diff)}`, b: `${diff > 0 ? 'יותר' : 'פחות'} מהמחזור הקודם${d.done ? '' : '<br><span style="opacity:.8">(והמחזור עוד לא נגמר)</span>'}`});
+  if (d.regret) S.push({bg: '#9887ef', e: '👎', t: fmt(d.regret), b: 'הלכו על דברים שסימנת שלא היו שווים<br>זה הכסף הכי קל לחסוך במחזור הבא'});
+  S.push({bg: '#7C5CFF', e: d.prevOut && diff <= 0 ? '🏆' : '💪', t: d.prevOut && diff <= 0 ? 'מחזור חזק!' : 'ממשיכים', b: d.prevOut && diff <= 0 ? 'הוצאת פחות מהמחזור הקודם.<br>ככה בונים שליטה.' : 'כל מחזור הוא הזדמנות חדשה.<br>היעד: קצת פחות מהפעם.'});
+  return S;
+}
+function openStory(mk){
+  const S = storySlides(mk); let i = 0;
+  let el = $('story'); if (!el) { el = document.createElement('div'); el.id = 'story'; document.body.appendChild(el); }
+  const draw = () => { const s = S[i];
+    el.style.cssText = `position:fixed;inset:0;z-index:999;background:linear-gradient(165deg,${s.bg},#0B0F17 85%);color:#fff;display:flex;flex-direction:column;padding:16px 20px 30px;direction:rtl;font-family:inherit;transition:background .3s`;
+    el.innerHTML = `<div style="display:flex;gap:4px;direction:ltr">${S.map((_, j) => `<div style="flex:1;height:3px;border-radius:2px;background:rgba(255,255,255,${j <= i ? '.95' : '.3'})"></div>`).join('')}</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px"><b style="opacity:.85">כלכלילי</b><button id="stX" style="background:rgba(255,255,255,.15);border:0;color:#fff;border-radius:50%;width:34px;height:34px;font-size:16px">✕</button></div>
+      <div style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:14px">
+        <div style="font-size:72px;line-height:1">${s.e}</div>
+        <div class="num" style="font-size:40px;font-weight:800;line-height:1.15">${s.t}</div>
+        <div style="font-size:17px;line-height:1.65;opacity:.95">${s.b}</div></div>
+      <div style="text-align:center;font-size:12px;opacity:.6">לחץ להמשך · ${i + 1}/${S.length}</div>`;
+    $('stX').onclick = e => { e.stopPropagation(); el.remove(); };
+  };
+  el.onclick = e => { const x = e.clientX / window.innerWidth; if (x > 0.3) { i++; if (i >= S.length) { el.remove(); return; } } else i = Math.max(i - 1, 0); draw(); };
+  draw();
+}
+function storyCard(){
+  const today = todayStr(), cur = monthKey(today), prev = prevMonth(cur), early = cycleDay(today) <= 6;
+  if (!early || !inMonth(prev).length || LS.get('storySeen', '') === prev) return '';
+  return `<div class="card" data-act="story" style="cursor:pointer;background:linear-gradient(135deg,rgba(124,92,255,.35),rgba(226,77,139,.25));border:1px solid #7C5CFF66">
+    <div style="display:flex;align-items:center;gap:12px"><div style="font-size:34px">🎬</div><div><div style="font-weight:800;font-size:16px">המחזור שלך מוכן!</div>
+    <div style="font-size:13px;color:var(--muted)">${cycleRange(prev)} · לחץ לצפייה</div></div></div></div>`;
+}
+
+// ---------- 🤖 שאל את כלכלילי ----------
+const ASK_EX = ['כמה הוצאתי על אוכל בחוץ החודש?', 'כמה נשאר לי?', 'מתי המשכורת?', 'מתי החיוב הבא?', 'אפשר לקנות ב-500?', 'מה הכי יקר השבוע?', 'כמה הלך על וולט?', 'מה המצב בעו"ש?'];
+function askCard(){
+  return `<div class="card" data-act="ask" style="cursor:pointer;display:flex;align-items:center;gap:10px;padding:14px 16px">
+    <div style="font-size:24px">🤖</div><div class="grow"><div style="font-weight:700">שאל את כלכלילי</div><div style="font-size:12.5px;color:var(--dim)">"${ASK_EX[(new Date().getDate()) % ASK_EX.length]}"</div></div><div style="color:var(--dim)">‹</div></div>`;
+}
+function sheetAsk(q){
+  openSheet(`<h2>🤖 שאל את כלכלילי</h2>
+    <div style="display:flex;gap:8px"><div class="field" style="flex:1;margin:0"><input id="askIn" placeholder="למשל: כמה הוצאתי על סופר החודש?" value="${esc(q || '')}"></div><button class="btn" data-act="askgo" style="width:auto;padding:0 18px">שאל</button></div>
+    <div class="chips" style="flex-wrap:wrap;margin-top:10px">${ASK_EX.map(x => `<button class="chip" data-askq="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+    <div id="askOut" style="margin-top:12px"></div>`);
+  const inp = $('askIn'); inp.addEventListener('keydown', e => { if (e.key === 'Enter') askRun(); });
+  if (q) askRun(); else inp.focus();
+}
+function askRun(){ const q = $('askIn').value.trim(); if (!q) return; let html; try { html = askAnswer(q); } catch (e) { html = 'משהו השתבש בחישוב 😅 נסה לנסח אחרת.'; }
+  $('askOut').innerHTML = `<div style="background:var(--card2);border-radius:16px;padding:12px 14px;font-size:14.5px;line-height:1.7">${html}</div>`; }
+function askPeriod(q){
+  const today = todayStr(), cur = monthKey(today);
+  if (/אתמול/.test(q)) { const y = addDays(today, -1); return {from: y, to: y, label: 'אתמול'}; }
+  if (/היום/.test(q) && !/עד היום/.test(q)) return {from: today, to: today, label: 'היום'};
+  if (/שבוע שעבר/.test(q)) return {from: addDays(today, -13), to: addDays(today, -7), label: 'בשבוע שעבר'};
+  if (/שבוע/.test(q)) return {from: addDays(today, -6), to: today, label: 'ב-7 הימים האחרונים'};
+  if (/חודש שעבר|מחזור הקודם|מחזור שעבר/.test(q)) { const p = prevMonth(cur); return {from: cycleStartDate(p), to: addDays(cycleStartDate(cur), -1), label: 'במחזור הקודם'}; }
+  if (/שנה/.test(q)) return {from: addDays(today, -365), to: today, label: 'בשנה האחרונה'};
+  return {from: cycleStartDate(cur), to: today, label: 'במחזור הנוכחי'};
+}
+function askAnswer(q){
+  const today = todayStr(), cf = cashflow(), P = askPeriod(q);
+  const num = +(q.replace(/,/g, '').match(/(\d{2,6})/) || [])[1] || 0;
+  // אפשר לקנות?
+  if (num && /אפשר|יכול|להרשות|לקנות|לשלם/.test(q)) {
+    const V = varLeft(), s = safeToday(), lim = state.limits?.bank || 0, after = V.left - num, minAfter = cf.now !== null ? cf.min.bal - num : null;
+    if (V.budget && after >= 0 && !(minAfter !== null && lim && minAfter < -lim)) return `✅ <b>כן.</b> אחרי ${fmt(num)} יישארו ${fmt(after)} להוצאות משתנות עד ${dm(s.end)} - בערך ${fmt(after / s.daysLeft)} ליום.`;
+    if (minAfter !== null && lim && minAfter < -lim) return `🛑 <b>לא עכשיו.</b> העו"ש יירד עד ${sfmt(minAfter)} - מעבר למסגרת של ${fmt(lim)}.`;
+    return `🛑 <b>לא כדאי.</b> ${V.budget ? `זה עובר את התקציב המשתנה ב-${fmt(-after)}.` : 'אין תקציב משתנה פנוי במחזור הזה.'}${cf.now !== null ? ` העו"ש יירד עד ${sfmt(minAfter)}.` : ''}`;
+  }
+  if (/נשאר|מותר|אפשר להוציא/.test(q)) {
+    const s = safeToday(); if (!s) return 'אין עדיין תקציב משתנה פנוי במחזור הזה - אפשר לבנות אחד בלשונית תקציב.';
+    return `💚 נשארו <b>${fmt(Math.max(s.left, 0))}</b> להוצאות משתנות עד ${dm(s.end)} (${s.daysLeft} ימים).<br>היום מותר עוד <b>${fmt(Math.max(s.todayLeft, 0))}</b>.`;
+  }
+  if (/משכורת|הכנסה הבאה|ייכנס|נכנס כסף/.test(q)) { const n = nextIncome(); return n ? `💰 ההכנסה הבאה: <b>${esc(n.label)}</b> ב-${dayLabel(n.date)} - ${fmt(n.amount)}.` : 'לא מצאתי הכנסה צפויה קרובה. אפשר להגדיר הכנסה קבועה בלשונית הכנסות.'; }
+  if (/חיוב|יורד|ירד/.test(q) && /מתי|הבא|קרוב/.test(q)) {
+    const ev = (cf.events || []).filter(e => e.amount < -50 && e.date >= today); if (!ev.length) return 'לא מצאתי חיובים צפויים בקרוב.';
+    const d = ev[0].date, same = ev.filter(e => e.date === d);
+    return `📅 ב-<b>${dayLabel(d)}</b> יורדים ${fmt(-same.reduce((a, e) => a + e.amount, 0))}:<br>${same.map(e => `• ${esc(e.label)} ${fmt(-e.amount)}`).join('<br>')}`;
+  }
+  if (/עו"?ש|מינוס|יתרה|חשבון|בנק/.test(q) && !/הוצאתי/.test(q)) {
+    if (cf.now === null) return 'צריך להזין יתרת עו"ש (בהגדרות) כדי שאדע.';
+    return `🏦 העו"ש עכשיו: <b>${sfmt(cf.now)}</b>.<br>הנקודה הכי נמוכה ב-30 יום: <b>${sfmt(cf.min.bal)}</b> ב-${dm(cf.min.date)}.<br>בעוד 30 יום: ${sfmt(cf.end)}.`;
+  }
+  if (/מנוי/.test(q)) { const subs = TX.filter(t => t.cat === 'מנויים' && t.amount < 0 && t.date > addDays(today, -35)); const m = {}; subs.forEach(t => m[t.description.trim()] = -t.amount);
+    return Object.keys(m).length ? `📱 ${Object.keys(m).length} מנויים בחודש האחרון - ${fmt(Object.values(m).reduce((a, b) => a + b, 0))}:<br>${Object.entries(m).map(([k, v]) => `• ${esc(k)} ${fmt(v)}`).join('<br>')}` : 'לא מצאתי מנויים בחודש האחרון.'; }
+  const inP = TX.filter(t => t.amount < 0 && t.date >= P.from && t.date <= P.to && !EXP_SKIP(t.cat));
+  if (/הכי יקר|הכי גדול|הכי הרבה כסף|הכי גדולה/.test(q)) { const b = inP.filter(t => isVar(t) && !PURCH_SKIP.test(t.description)).sort((a, b) => a.amount - b.amount).slice(0, 3);
+    return b.length ? `🧾 ההוצאות הכי גדולות ${P.label}:<br>${b.map((t, i) => `${i + 1}. ${esc(t.description)} - <b>${fmt(t.amount)}</b> (${dm(t.date)})`).join('<br>')}` : `אין הוצאות ${P.label}.`; }
+  // כמה הוצאתי על X - קודם קטגוריה שמופיעה בשאלה, אחרת חיפוש לפי שם העסק / הערה / תגית
+  const SW = new Set(['כמה', 'הוצאתי', 'הוצאנו', 'הלך', 'הלכו', 'יצא', 'יצאו', 'על', 'ב', 'את', 'לי', 'החודש', 'השבוע', 'במחזור', 'מחזור', 'הזה', 'הנוכחי', 'היום', 'אתמול', 'שעבר', 'הקודם', 'השנה', 'בשנה', 'האחרונה', 'שקלים', 'כסף', 'סך', 'הכל', 'בסך', 'עד', 'עכשיו', 'שבוע', 'חודש', 'שנה', 'בחודש', 'בשבוע']);
+  const qc = q.replace(/[?"'״׳.,!]/g, ' ');
+  const cat = Object.keys(CATS).filter(c => !['הכנסות', 'העברות'].includes(c)).sort((x, y) => y.length - x.length).find(c => qc.includes(c));
+  const words = qc.split(/\s+/).filter(w => w && !SW.has(w)).map(w => w.length >= 4 && /^(על|ב|ל)/.test(w) ? w.replace(/^(על|ב|ל)/, '') : w).filter(w => w.length >= 2 && !SW.has(w));
+  if (/הוצאתי|הלך|הלכו|יצא|כמה/.test(q) && (cat || words.length)) {
+    let list, name;
+    if (cat) { list = inP.filter(t => t.cat === cat); name = `${CATS[cat].e} ${cat}`; }
+    else { const W = words.map(w => w.toLowerCase()); list = inP.filter(t => W.every(w => (t.description + ' ' + (t.note || '') + ' ' + tagsOf(txKey(t)).join(' ')).toLowerCase().includes(w))); name = `"${esc(words.join(' '))}"`; }
+    if (!list.length) return `לא מצאתי הוצאות על ${name} ${P.label}. 👌`;
+    const s = list.reduce((a, t) => a - t.amount, 0);
+    return `💸 ${P.label} הוצאת על ${name}: <b>${fmt(s)}</b> ב-${list.length} ${list.length === 1 ? 'תנועה' : 'תנועות'}.<div style="margin-top:8px">${list.slice(0, 5).map(t => txRow(t).replace('<div class="m">', `<div class="m">${dm(t.date)} · `)).join('')}</div>`;
+  }
+  if (/הוצאתי|הלך|יצא/.test(q)) { const s = inP.reduce((a, t) => a - t.amount, 0); return `💸 ${P.label} יצאו <b>${fmt(s)}</b> ב-${inP.length} תנועות.`; }
+  return `לא בטוח שהבנתי 🤔 אפשר לשאול למשל:<br>${ASK_EX.slice(0, 5).map(x => `• ${x}`).join('<br>')}`;
+}
+
+// ---------- 🔔 התראות מתוכננות מראש (נשלחות מהרקע גם בלי לפתוח את האפליקציה) ----------
+function pushPlan(){
+  const today = todayStr(), cur = monthKey(today), out = [], cf = cashflow(), lim = state.limits?.bank || 0;
+  // סיכום המחזור - ביום שהמחזור הבא מתחיל
+  const ns = cycleStartDate(nextMonth(cur));
+  out.push({id: 'story:' + cur, at: ns, until: addDays(ns, 5), open: 'story', title: '🎬 המחזור שלך מוכן!', body: `המחזור ${cycleRange(cur)} נגמר. בוא תראה איך הוא נראה - הקטגוריה הכי גדולה, השיא שלך וההשוואה לקודם.`});
+  const pm = prevMonth(cur), ps = cycleStartDate(cur);
+  if (inMonth(pm).length && LS.get('storySeen', '') !== pm) out.push({id: 'story:' + pm, at: ps, until: addDays(ps, 5), open: 'story', title: '🎬 המחזור שלך מוכן!', body: `הסיכום של ${cycleRange(pm)} מחכה לך. לחץ לצפייה.`});
+  // חיוב גדול מחר - ערב לפני
+  const ev = (cf.events || []).filter(e => e.date > today && e.amount < -50), days = [...new Set(ev.map(e => e.date))].slice(0, 4);
+  days.forEach(d => { const same = ev.filter(e => e.date === d), tot = -same.reduce((a, e) => a + e.amount, 0); if (tot < 1000) return;
+    out.push({id: `chg:${d}:${Math.round(tot)}`, at: addDays(d, -1), until: d, open: 'home', title: `📅 מחר יורדים ${fmt(tot)}`, body: `${same.map(e => e.label.slice(0, 20)).join(' · ')}.${cf.now !== null ? ` כדאי לוודא שיש כיסוי בעו"ש${lim ? ` (מסגרת ${fmt(lim)})` : ''}.` : ''}`}); });
+  // סיכון: מעבר למסגרת בתחזית
+  if (cf.now !== null && lim && cf.min && cf.min.bal < -lim) out.push({id: `lim:${cf.min.date}`, at: addDays(cf.min.date, -5) > today ? addDays(cf.min.date, -5) : today, until: cf.min.date, open: 'summary',
+    title: '⚠️ סכנת חריגה מהמסגרת', body: `העו"ש צפוי לרדת עד ${sfmt(cf.min.bal)} ב-${dm(cf.min.date)} - ${fmt(-cf.min.bal - lim)} מעבר למסגרת. כדאי להפקיד או לדחות הוצאה לפני.`});
+  // החזר שלא הגיע אחרי 14 יום
+  refundList().filter(r => !r.done && !r.hit).forEach(r => out.push({id: 'ref:' + r.key, at: addDays(r.date, 14), until: addDays(r.date, 60), open: 'home', title: `⏰ עדיין לא הגיע החזר מ${r.desc.slice(0, 20)}`, body: `${fmt(r.amt)} מחכים מאז ${dm(r.date)}. שווה להתקשר ולברר.`}));
+  return out;
+}
+function kalkOpen(){
+  let o = ''; try { o = window.KalkaliliNative?.pendingOpen ? KalkaliliNative.pendingOpen() : ''; } catch (e) {}
+  if (!o) return;
+  if (o === 'story') { const cur = monthKey(todayStr()), mk = cycleDay(todayStr()) <= 6 && inMonth(prevMonth(cur)).length ? prevMonth(cur) : cur; LS.set('storySeen', mk); openStory(mk); }
+  else if (o === 'roast') { state.tab = 'summary'; render(); setTimeout(() => document.getElementById('roastCard')?.scrollIntoView({block: 'center'}), 100); }
+  else if (['summary', 'home', 'budget'].includes(o)) { state.tab = o; render(); }
 }
 function safeTodayCard(){
   let s = null; try { s = safeToday(); } catch (e) {}
@@ -2155,6 +2440,8 @@ function viewSummary(){
       ${box('נשאר בתקציב', fmt(budLeft))}
     </div>
   </div>
+  <div class="row2" style="margin:0 0 12px"><button class="btn" data-act="storycur">🎬 המחזור שלך</button><button class="btn ghost" data-act="ask">🤖 שאל את כלכלילי</button></div>
+  ${roastCard()}
   ${paceChart()}
   ${donutChart()}
   ${compareChart()}
@@ -2169,7 +2456,9 @@ function viewSummary(){
   ${depositCard()}
   ${interestCard()}
   ${topSpendCard()}
+  ${worthCard()}
   ${patternsCard()}
+  ${tagsCard()}
   ${superCard()}
   ${subsCard()}
   ${historyChart()}
@@ -2522,9 +2811,13 @@ function sheetTx(key){
       </div>
       <button class="btn" data-addcat="1" style="margin-top:8px">הוספה</button>
     </div>
+    ${t.amount < 0 ? `<div style="margin:12px 0 6px;font-weight:700">היה שווה?</div>${worthBtns(key)}` : ''}
+    <div class="field" style="margin-top:12px"><label>🏷️ תגיות (רווח בין תגיות)</label><div style="display:flex;gap:8px"><input id="txTags" value="${esc(tagsOf(key).join(' '))}" placeholder="למשל: אילת יום_הולדת" style="flex:1"><button class="btn ghost" data-savetags="1" style="width:auto;padding:0 16px;margin:0">שמירה</button></div>
+      ${allTags().filter(g => !tagsOf(key).includes(g)).slice(0, 6).map(g => `<button class="chip" data-addtag="${esc(g)}" style="margin-top:6px">#${esc(g)}</button>`).join(' ')}</div>
     <div class="field"><label>הערה (לא חובה)</label><input id="txNote" value="${esc(t.note)}" placeholder="למשל: דוח חניה"></div>
     <button class="btn" data-savecat="1">שמירה לתנועה הזו</button>
     <button class="btn ghost" style="margin-top:10px" data-applyall="1">שמירה לכל התנועות מ"${esc(t.description.slice(0, 18))}"</button>
+    ${t.amount < 0 ? `<button class="btn ghost" style="margin-top:10px" data-refund="${esc(key)}">${LS.get('refunds', {})[key] ? '↩️ ביטול "מחכה להחזר"' : '↩️ החזרתי / מחכה להחזר'}</button>` : ''}
     <button class="btn ghost" style="margin-top:10px" data-split="${esc(key)}">✂️ פיצול לכמה קטגוריות${state.splits[key]?.length ? ` (${state.splits[key].length})` : ''}</button>`);
   $('sheet').dataset.key = key;
 }
@@ -2677,7 +2970,7 @@ function render(){
   const titles = {home: 'כלכלילי', tx: 'תנועות', budget: 'תקציב', debts: 'הוצאות', income: 'הכנסות', summary: 'סיכום', goals: 'יעדי חיסכון'};
   const upd = state.cache?.updated ? timeAgo(state.cache.updated) : '';
   const scrollY = window.scrollY;
-  setTimeout(() => { syncNative(); checkApkUpdate(); if (!state.extrasLoading) { state.extrasLoading = 1; loadExtras(); } }, 0);
+  setTimeout(() => { syncNative(); checkApkUpdate(); kalkOpen(); if (!state.extrasLoading) { state.extrasLoading = 1; loadExtras(); } }, 0);
   $('app').innerHTML = `
     <div class="top">
       <button class="iconbtn ${state.loading ? 'spin' : ''}" data-act="refresh"><span>↻</span></button>
@@ -2715,9 +3008,20 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
+  if (d.worth) { const i = d.worth.lastIndexOf('|'), k = d.worth.slice(0, i); setWorth(k, +d.worth.slice(i + 1)); sheetTx(k); render(); return; }
+  if (d.rate) { const i = d.rate.lastIndexOf('|'), k = d.rate.slice(0, i), v = +d.rate.slice(i + 1); if (worthOf(k) !== v) setWorth(k, v); el.closest('.raterow')?.remove(); toast(v > 0 ? '👍' : '👎 נרשם'); render(); return; }
+  if (d.addtag) { const inp = $('txTags'); inp.value = (inp.value.trim() + ' ' + d.addtag).trim(); el.remove(); return; }
+  if (d.savetags) { const k = $('sheet').dataset.key, T = LS.get('tags', {}), v = [...new Set($('txTags').value.split(/[\s,]+/).map(x => x.replace(/^#/, '').trim()).filter(Boolean))];
+    if (v.length) T[k] = v; else delete T[k]; LS.set('tags', T); toast(v.length ? 'התגית נשמרה' : 'התגיות הוסרו'); render(); return; }
+  if (d.tagsheet) { sheetTag(d.tagsheet); return; }
+  if (d.refund) { const R = LS.get('refunds', {}), t = TX.find(x => txKey(x) === d.refund);
+    if (R[d.refund]) delete R[d.refund]; else if (t) R[d.refund] = {amt: -t.amount, date: t.date, desc: t.description};
+    LS.set('refunds', R); closeSheet(); render(); toast(R[d.refund] ? '↩️ נרשם - אתריע אם ההחזר לא יגיע תוך שבועיים' : 'בוטל'); syncNative(true); return; }
+  if (d.refdone) { const R = LS.get('refunds', {}); if (R[d.refdone]) R[d.refdone].done = true; LS.set('refunds', R); render(); toast('✅ סגרנו את ההחזר'); return; }
+  if (d.askq) { $('askIn').value = d.askq; askRun(); return; }
   if (d.ec !== undefined) { const x = $('ect' + d.ec); if (x) x.style.display = x.style.display === 'none' ? 'block' : 'none'; return; }
   if (d.split) { sheetSplit(d.split); return; }
   if (d.spadd) { $('spRows').insertAdjacentHTML('beforeend', $('sheet').dataset.sprow); return; }
@@ -2856,6 +3160,14 @@ document.addEventListener('click', e => {
   if (a === 'setbal') sheetBalance();
   if (a === 'setlimits') sheetLimits();
   if (a === 'afford') { sheetAfford(); return; }
+  if (a === 'ask') { sheetAsk(); return; }
+  if (a === 'askgo') { askRun(); return; }
+  if (a === 'rate') { sheetRate(); return; }
+  if (a === 'roastmode') { const d0 = roastData(), m = state.roastMode || (d0.hype ? 'hype' : 'roast'); state.roastMode = m === 'roast' ? 'hype' : 'roast'; render(); return; }
+  if (a === 'story' || a === 'storycur') { const cur = monthKey(todayStr()), early = cycleDay(todayStr()) <= 6 && inMonth(prevMonth(cur)).length, mk = a === 'story' || early ? prevMonth(cur) : cur;
+    if (a === 'story') LS.set('storySeen', mk); openStory(mk); render(); return; }
+  if (a === 'rollover') { const p = state.plan; if (!p) return; p.rollover = !p.rollover; if (p.rollover) p.rollFrom = monthKey(todayStr()); LS.set('plan', p); render();
+    toast(p.rollover ? '♻️ מהמחזור הבא: מה שנשאר עובר הלאה, וחריגה מקטינה' : 'תקציב מתגלגל כבוי'); return; }
   if (a === 'setname') { sheetName(); return; }
   if (a === 'ecdone') { const sn = LS.get('ecSnap', null); if (sn) LS.set('ecDone', sn.cycle); render(); return; }
   if (a === 'nexttip') { state.tipOffset = (state.tipOffset || 0) + 1; render(); return; }

@@ -82,12 +82,12 @@ object Geo {
         p.edit().putLong("last_$id", now).apply()
     }
 
-    fun show(c: Context, nid: Int, title: String, body: String) {
+    fun show(c: Context, nid: Int, title: String, body: String, open: String = "") {
         if (!hasNotify(c)) return
         val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null)
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "קניות חכמות לפי מיקום", NotificationManager.IMPORTANCE_HIGH))
-        val open = PendingIntent.getActivity(c, 1, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        val pi = PendingIntent.getActivity(c, nid, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("open", open),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(c, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
@@ -96,7 +96,7 @@ object Geo {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setContentIntent(open)
+            .setContentIntent(pi)
             .setAutoCancel(true)
             .build()
         nm.notify(nid, n)

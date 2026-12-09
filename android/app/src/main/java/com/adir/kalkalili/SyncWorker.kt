@@ -47,7 +47,7 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
         val seen = HashSet<String>(); try { val a = JSONArray(p.getString("seen", "[]")); for (i in 0 until a.length()) seen.add(a.getString(i)) } catch (e: Exception) {}
         val fresh = (0 until txs.length()).map { txs.getJSONObject(it) }.filter { !seen.contains(key(it)) }
         p.edit().putLong("lastSync", System.currentTimeMillis()).apply()
-        if (fresh.isEmpty() || quiet) { weekly(c, b, txs, quiet); daily(c, b, txs, quiet); BudgetWidget.update(c); return Result.success() }
+        if (fresh.isEmpty() || quiet) { weekly(c, b, txs, quiet); daily(c, b, txs, quiet); planned(c, b, quiet); BudgetWidget.update(c); return Result.success() }
 
         val cycleStart = b.optString("cycleStart")
         val cycleEnd = b.optString("cycleEnd")
@@ -97,6 +97,7 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
         e.putString("seen", all.toString()).apply()
         weekly(c, b, txs, quiet)
         daily(c, b, txs, quiet)
+        planned(c, b, quiet)
         BudgetWidget.update(c)
         return Result.success()
     }
@@ -121,7 +122,7 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
         val top = byCat.entries.sortedByDescending { it.value }.take(2).joinToString(" · ") { it.key + " " + BudgetWidget.ils(it.value) }
         val avg = b.optDouble("weekAvg", 0.0)
         val vs = if (avg > 0) (if (sum > avg * 1.1) " - ${((sum / avg - 1) * 100).roundToInt()}% מעל שבוע ממוצע" else if (sum < avg * 0.9) " - ${((1 - sum / avg) * 100).roundToInt()}% מתחת לשבוע ממוצע 👏" else " - בדיוק בממוצע") else ""
-        Geo.show(c, 7900, "📊 השבוע שלך: " + BudgetWidget.ils(sum) + vs, "הכי הרבה: $top.\n" + b.optString("weeklyTip", "פתח את כלכלילי לראות את הפירוט."))
+        Geo.show(c, 7900, "📊 השבוע שלך: " + BudgetWidget.ils(sum) + vs, "הכי הרבה: $top.\n" + b.optString("weeklyTip", "פתח את כלכלילי לראות את הפירוט."), "roast")
         p.edit().putInt("weekly", wk).apply()
     }
 
@@ -172,5 +173,29 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
             Geo.show(c, 7950, title, body)
         }
         p.edit().putString("ecDay", today).apply()
+    }
+
+    // התראות שהאפליקציה תכננה מראש (סיכום מחזור, חיוב גדול מחר, מסגרת, החזר שלא הגיע) - כל אחת פעם אחת, מהתאריך שלה
+    private fun planned(c: Context, b: JSONObject, quiet: Boolean) {
+        val a = b.optJSONArray("pushes") ?: return
+        val cal = Calendar.getInstance()
+        if (quiet || cal.get(Calendar.HOUR_OF_DAY) < 9 || !b.optBoolean("notify", true)) return
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(cal.time)
+        val p = Geo.prefs(c)
+        val sent = HashSet<String>()
+        try { val s = JSONArray(p.getString("pushSent", "[]")); for (i in 0 until s.length()) sent.add(s.getString(i)) } catch (e: Exception) {}
+        var n = 0
+        for (i in 0 until a.length()) {
+            val o = a.getJSONObject(i)
+            val id = o.optString("id")
+            if (id.isEmpty() || sent.contains(id)) continue
+            if (o.optString("at") > today) continue
+            if (o.optString("until", "9999") < today) { sent.add(id); continue }
+            if (n >= 2) break
+            Geo.show(c, 8000 + (id.hashCode() and 0xFFF), o.optString("title"), o.optString("body"), o.optString("open"))
+            sent.add(id); n++
+        }
+        val keep = JSONArray(); sent.toList().takeLast(200).forEach { keep.put(it) }
+        p.edit().putString("pushSent", keep.toString()).apply()
     }
 }

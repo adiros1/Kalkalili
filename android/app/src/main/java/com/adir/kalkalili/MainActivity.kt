@@ -21,6 +21,7 @@ import org.json.JSONObject
 
 // כלכלילי: האפליקציה טוענת את גרסת הווב, כך שכל עדכון מגיע מיד בלי להתקין APK חדש
 class MainActivity : ComponentActivity() {
+    private var openReq = ""
     private lateinit var web: WebView
     private val home = "https://adiros1.github.io/Kalkalili/"
     private var geoCb: GeolocationPermissions.Callback? = null
@@ -60,6 +61,8 @@ class MainActivity : ComponentActivity() {
 
     inner class Bridge {
         @JavascriptInterface fun isApp() = true
+        // מסך לפתוח אחרי לחיצה על התראה (למשל סיכום המחזור)
+        @JavascriptInterface fun pendingOpen(): String { val v = openReq; openReq = ""; return v }
         @JavascriptInterface fun version(): Int = packageManager.getPackageInfo(packageName, 0).versionCode
         @JavascriptInterface fun geoState() = state()
         @JavascriptInterface fun setPlaces(json: String) { Geo.prefs(this@MainActivity).edit().putString("places", json).apply(); Geo.register(this@MainActivity) }
@@ -98,6 +101,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openReq = intent?.getStringExtra("open") ?: ""
         web = WebView(this)
         web.setBackgroundColor(0xFF0B0F17.toInt())
         setContentView(web)
@@ -132,6 +136,12 @@ class MainActivity : ComponentActivity() {
         })
         if (savedInstanceState != null) web.restoreState(savedInstanceState) else web.loadUrl(home)
         SyncWorker.schedule(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val o = intent.getStringExtra("open") ?: ""
+        if (o.isNotEmpty()) { openReq = o; web.evaluateJavascript("window.kalkOpen && kalkOpen()", null) }
     }
 
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); web.saveState(outState) }
