@@ -130,7 +130,7 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
     private fun daily(c: Context, b: JSONObject, txs: JSONArray, quiet: Boolean) {
         val ec = b.optJSONObject("ec") ?: return
         val cal = Calendar.getInstance()
-        if (quiet || cal.get(Calendar.HOUR_OF_DAY) < 9 || !b.optBoolean("notify", true)) return
+        if (quiet || cal.get(Calendar.HOUR_OF_DAY) < 13 || !b.optBoolean("notify", true)) return
         val f = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
         val today = f.format(cal.time)
         val y = f.format(java.util.Date(cal.timeInMillis - 86400000L))
@@ -155,6 +155,24 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
             before += -amt
             if (date == y) ySum += -amt
         }
+        // קניות שנרשמו ידנית באפליקציה ועוד לא נקלטו (אם כבר נקלטו - לא סופרים פעמיים)
+        val pend = b.optJSONArray("pend") ?: JSONArray()
+        for (i in 0 until pend.length()) {
+            val o = pend.getJSONObject(i)
+            val pa = o.optDouble("amount")
+            val pd = o.optString("date")
+            if (pd < from || pd >= today || !cats.has(o.optString("cat"))) continue
+            var matched = false
+            for (j in 0 until txs.length()) {
+                val t = txs.getJSONObject(j)
+                if (t.optString("account").contains("-")) continue
+                val dd = t.optString("date")
+                if (Math.abs(-t.optDouble("amount") - pa) <= maxOf(1.0, pa * 0.02) && dd >= addDays(pd, -2) && dd <= addDays(pd, 4)) { matched = true; break }
+            }
+            if (matched) continue
+            before += pa
+            if (pd == y) ySum += pa
+        }
         val per = ec.optDouble("per", 0.0)
         val all = ec.optDouble("all", 0.0)
         if (y == end) {
@@ -165,14 +183,19 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
             val daysLeft = ((f.parse(end)!!.time - f.parse(today)!!.time) / 86400000L + 1).coerceAtLeast(1)
             val allow = ((all - before).coerceAtLeast(0.0)) / daysLeft
             val title = when {
-                ySum == 0.0 -> "🎉 אתמול: ₪0 - יום מושלם!"
+                ySum == 0.0 -> "🤔 אתמול: לא נקלטו הוצאות"
                 ySum <= per + 1 -> "✅ אתמול: " + BudgetWidget.ils(ySum) + " - בתוך היעד"
                 else -> "⚠️ אתמול: " + BudgetWidget.ils(ySum) + " - " + BudgetWidget.ils(ySum - per) + " מעל היעד"
             }
-            val body = "היום מותר עד " + BudgetWidget.ils(allow) + " ב" + cats.keys().asSequence().toList().joinToString(", ") + "." + (if (allow < per * 0.5) " יום בלי הוצאות יחזיר אותך למסלול 💪" else "")
+            val body = (if (ySum == 0.0) "אם קנית בדיירקט - זה נקלט באיחור. אפשר להוסיף ידנית באפליקציה. " else "") + "היום מותר עד " + BudgetWidget.ils(allow) + " ב" + cats.keys().asSequence().toList().joinToString(", ") + "." + (if (allow < per * 0.5) " יום בלי הוצאות יחזיר אותך למסלול 💪" else "")
             Geo.show(c, 7950, title, body)
         }
         p.edit().putString("ecDay", today).apply()
+    }
+
+    private fun addDays(d: String, n: Int): String {
+        val f = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        return try { f.format(java.util.Date(f.parse(d)!!.time + n * 86400000L)) } catch (e: Exception) { d }
     }
 
     // התראות שהאפליקציה תכננה מראש (סיכום מחזור, חיוב גדול מחר, מסגרת, החזר שלא הגיע) - כל אחת פעם אחת, מהתאריך שלה

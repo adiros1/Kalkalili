@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.10-a';
+const APP_VERSION = '2026.12.10-b';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1603,6 +1603,7 @@ function nativeBrain(){
     paydayBody: (parts.length ? '📌 לפני שמוציאים: ' + parts.join(' · ') + '.' : '📌 זה הרגע לחלק את הכסף לפני שהוא מתפזר.') + (s ? ` ואז ~${fmt(s.perDay)} ליום למחייה.` : ''),
     weekAvg: Math.round(week), weeklyTip: (() => { try { const d = roastData(); return roastLines(d.hype ? 'hype' : 'roast')[0].replace(/<[^>]+>/g, '').slice(0, 160); } catch (e) { return (INSIGHTS[0]?.tip || '').slice(0, 140); } })(),
     pushes: (() => { try { return pushPlan(); } catch (e) { return []; } })(),
+    pend: state.manual.filter(m => m.method === 'card' && m.type === 'expense').map(m => ({date: m.date, amount: m.amount, cat: m.cat || 'אחר'})),
     ec: (() => { try { const e = endCycleData(); if (!e) return null; const al = {}; e.snap.rows.forEach(r => al[r.cat] = Math.round(r.pace * (1 - r.cut)));
       return {from: e.snap.date, end: e.snap.end, per: Math.round(e.daily.per), all: Math.round(e.daily.all), cats: al}; } catch (x) { return null; } })(),
     streak: streakInfo().streak, nextCharge: (() => { const ev = (cf.events || []).filter(e => e.amount < -50 && e.date >= today); if (!ev.length) return '';
@@ -1613,7 +1614,7 @@ let _geoLast = '';
 function syncNative(force){
   if (!NATIVE() || !state.cache) return;
   try {
-    const st = JSON.stringify(geoStatus()), pl = JSON.stringify(geoPlaces()), key = st + pl + (state.cache?.updated || '') + todayStr() + JSON.stringify(state.budgets) + JSON.stringify(state.plan) + state.manual.length + Object.keys(state.splits || {}).length;
+    const st = JSON.stringify(geoStatus()), pl = JSON.stringify(geoPlaces()), key = st + pl + (state.cache?.updated || '') + todayStr() + JSON.stringify(state.budgets) + JSON.stringify(state.plan) + JSON.stringify(state.manual.filter(m => m.method === 'card')) + state.manual.length + Object.keys(state.splits || {}).length;
     if (!force && key === _geoLast) return; _geoLast = key;
     KalkaliliNative.setStatus(st); KalkaliliNative.setPlaces(pl);
     if (KalkaliliNative.setBrain) KalkaliliNative.setBrain(JSON.stringify(nativeBrain()));
@@ -1757,7 +1758,7 @@ function ecDaily(snap, today){
 function ecFeedback(D){
   const y = D.y, ta = fmt(D.todayAllow);
   if (!y) return `📅 מהיום: עד <b class="num">${fmt(D.per)}</b> ליום בקטגוריות האלה. מחר תקבל פה פידבק על היום.`;
-  if (y.v === 0) return `🎉 אתמול: <b style="color:var(--green)">₪0</b> - יום מושלם!${D.streak >= 2 ? ` ${D.streak} ימים ברצף בתוך היעד 🔥` : ''} היום מותר עד <b class="num">${ta}</b>.`;
+  if (y.v === 0) return `🤔 אתמול לא נקלטו הוצאות. קנית בדיירקט? <a data-act="addpending" style="color:var(--accent2);cursor:pointer">הוסף ידנית</a>. היום מותר עד <b class="num">${ta}</b>.`;
   if (y.v <= D.per + 1) return `✅ אתמול: <b class="num">${fmt(y.v)}</b> מתוך ${fmt(D.per)} - בתוך היעד${D.streak >= 2 ? ` · ${D.streak} ימים ברצף 🔥` : ''}. היום מותר עד <b class="num">${ta}</b>.`;
   return `⚠️ אתמול: <b class="num" style="color:var(--red)">${fmt(y.v)}</b> - ${fmt(y.v - D.per)} מעל היעד. כדי לאזן, היום עד <b class="num">${ta}</b>${D.todayAllow < D.per * .5 ? ' - יום בלי הוצאות יחזיר אותך למסלול 💪' : ''}.`;
 }
@@ -3214,7 +3215,7 @@ document.addEventListener('click', e => {
     const type = d.mtype, cat = type === 'expense' ? ($('sheet').querySelector('.catgrid button.on')?.dataset.setcat || 'אחר') : '';
     const x = {id: d.savemanual || 'x' + Date.now(), type, desc, amount, date, method: $('sheet').dataset.mmethod, cat, recurring: $('mRec').checked};
     const i = state.manual.findIndex(y => y.id === x.id); if (i >= 0) state.manual[i] = x; else state.manual.push(x);
-    LS.set('manual', state.manual); processData(); closeSheet(); render(); toast('נשמר'); return;
+    LS.set('manual', state.manual); processData(); closeSheet(); render(); toast('נשמר'); try { syncNative(true); } catch (e) {} return;
   }
   if (d.delmanual) { state.manual = state.manual.filter(y => y.id !== d.delmanual); LS.set('manual', state.manual); processData(); closeSheet(); render(); return; }
   if (d.cardname) {
