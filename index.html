@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.09-k';
+const APP_VERSION = '2026.12.10-a';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -282,7 +282,7 @@ const dayLabel = d => {
 };
 const dm = d => `${+d.slice(8, 10)}/${+d.slice(5, 7)}`;
 const txKey = t => t.origKey || [t.date, t.amount, t.description, t.account, t.id].join('|');
-const accLabel = a => a === 'cash' ? 'מזומן' : a.includes('-') ? 'בנק הפועלים' : (state.cardNames[a] ? `${state.cardNames[a]} ••${a.slice(-4)}` : `כרטיס ••${a.slice(-4)}`);
+const accLabel = a => a === 'pending' ? '⏳ ממתין לסנכרון' : a === 'cash' ? 'מזומן' : a.includes('-') ? 'בנק הפועלים' : (state.cardNames[a] ? `${state.cardNames[a]} ••${a.slice(-4)}` : `כרטיס ••${a.slice(-4)}`);
 function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2200); }
 
 function categorize(t){
@@ -324,6 +324,15 @@ function processData(){
     date: o.date, amount: o.type === 'income' ? o.amount : -o.amount, description: o.desc, memo: '', category: '', account: 'cash',
     id: o.key, isBank: false, cardCharge: false, manual: true, mid: o.id, cat: o.type === 'income' ? 'הכנסות' : (o.cat || 'אחר'),
     note: o.recurring ? 'חוזר כל חודש' : '', installment: null}));
+  // קנייה בכרטיס שעוד לא נקלטה (למשל דיירקט): נספרת עד שהעסקה האמיתית מגיעה, ואז נמחקת לבד
+  const pend = state.manual.filter(m => m.method === 'card' && m.type === 'expense'), real = TX.filter(t => !t.isBank && !t.manual && t.amount < 0), gone = [];
+  pend.forEach(m => {
+    const hit = real.find(t => Math.abs(-t.amount - m.amount) <= Math.max(1, m.amount * 0.02) && t.date >= addDays(m.date, -2) && t.date <= addDays(m.date, 4) && !t._pm);
+    if (hit) { hit._pm = 1; gone.push(m.id); return; }
+    TX.push({date: m.date, amount: -m.amount, description: m.desc, memo: '', category: '', account: 'pending', id: 'm_' + m.id, isBank: false, cardCharge: false,
+      manual: true, pending: true, mid: m.id, cat: m.cat || 'אחר', note: '', installment: null});
+  });
+  if (gone.length) { state.manual = state.manual.filter(m => !gone.includes(m.id)); LS.set('manual', state.manual); setTimeout(() => toast(`✅ ${gone.length === 1 ? 'קנייה שרשמת ידנית נקלטה' : gone.length + ' קניות שרשמת ידנית נקלטו'} - הוסרה הכפילות`), 600); }
   TX.sort((a, b) => b.date.localeCompare(a.date));
 }
 // כל המופעים של רשומות ידניות (רשומה חוזרת נפרסת לכל חודש)
@@ -499,7 +508,7 @@ function viewHome(){
   const askInc = state.plan && mk === monthKey(todayStr()) && !state.monthInc[mk];
   return `
   ${isCur ? morningCard() : ''}
-  ${isCur ? storyCard() + askCard() + refundsCard() : ''}
+  ${isCur ? storyCard() + askCard() + pendingCard() + refundsCard() : ''}
   ${apkUpdateCard()}
   ${isCur ? staleCard() : ''}
   ${askInc ? `<div class="card" style="border:1px solid #7C5CFF55">
@@ -2004,6 +2013,12 @@ function storyCard(){
 
 // ---------- 🤖 שאל את כלכלילי ----------
 const ASK_EX = ['כמה הוצאתי על אוכל בחוץ החודש?', 'כמה נשאר לי?', 'מתי המשכורת?', 'מתי החיוב הבא?', 'אפשר לקנות ב-500?', 'מה הכי יקר השבוע?', 'כמה הלך על וולט?', 'מה המצב בעו"ש?'];
+function pendingCard(){
+  const P = TX.filter(t => t.pending), sum = P.reduce((s, t) => s - t.amount, 0);
+  return `<div class="card" style="padding:12px 16px">
+    ${P.length ? `<div style="font-weight:700;margin-bottom:4px">⏳ ממתינות לסנכרון · <span class="num">${fmt(sum)}</span></div>${P.map(txRow).join('')}` : ''}
+    <button class="btn ghost" data-act="addpending" style="margin:${P.length ? '8px' : '0'} 0 0">➕ קנייה שעוד לא נקלטה (דיירקט וכו')</button></div>`;
+}
 function askCard(){
   return `<div class="card" data-act="ask" style="cursor:pointer;display:flex;align-items:center;gap:10px;padding:14px 16px">
     <div style="font-size:24px">🤖</div><div class="grow"><div style="font-weight:700">שאל את כלכלילי</div><div style="font-size:12.5px;color:var(--dim)">"${ASK_EX[(new Date().getDate()) % ASK_EX.length]}"</div></div><div style="color:var(--dim)">‹</div></div>`;
@@ -2690,12 +2705,12 @@ function viewManualExp(){
     <button class="btn" style="margin-top:10px" data-addmanual="expense">+ הוצאה ידנית</button>
   </div>`;
 }
-function sheetManual(type, id){
-  const m = state.manual.find(x => x.id === id) || {type, desc: '', amount: '', date: todayStr(), method: 'cash', cat: type === 'expense' ? 'אחר' : '', recurring: false};
+function sheetManual(type, id, method){
+  const m = state.manual.find(x => x.id === id) || {type, desc: '', amount: '', date: todayStr(), method: method || 'cash', cat: type === 'expense' ? 'אחר' : '', recurring: false};
   const isInc = m.type === 'income';
   openSheet(`
-    <h2>${id ? 'עריכה' : isInc ? '💰 הכנסה נוספת' : '💵 הוצאה ידנית'}</h2>
-    <div class="field"><label>תיאור</label><input id="mDesc" value="${esc(m.desc)}" placeholder="${isInc ? 'למשל: ביטוח לאומי' : 'למשל: שכירות'}"></div>
+    <h2>${id ? 'עריכה' : isInc ? '💰 הכנסה נוספת' : m.method === 'card' ? '⏳ קנייה שעוד לא נקלטה' : '💵 הוצאה ידנית'}</h2>
+    <div class="field"><label>תיאור</label><input id="mDesc" value="${esc(m.desc)}" placeholder="${isInc ? 'למשל: ביטוח לאומי' : m.method === 'card' ? 'למשל: רמי לוי' : 'למשל: שכירות'}"></div>
     <div style="display:flex;gap:10px">
       <div class="field" style="flex:1"><label>סכום (₪)</label><input id="mAmt" type="number" inputmode="decimal" value="${m.amount}"></div>
       <div class="field" style="flex:1"><label>תאריך</label><input id="mDate" type="date" value="${m.date}"></div>
@@ -2704,6 +2719,7 @@ function sheetManual(type, id){
     <div class="chips">
       <button class="chip ${m.method === 'cash' ? 'on' : ''}" data-mmethod="cash">💵 מזומן</button>
       <button class="chip ${m.method === 'bank' ? 'on' : ''}" data-mmethod="bank">🏦 ${isInc ? 'ייכנס לבנק' : 'יירד מהבנק'}</button>
+      ${isInc ? '' : `<button class="chip ${m.method === 'card' ? 'on' : ''}" data-mmethod="card">💳 בכרטיס - עוד לא נקלט</button>`}
     </div>
     <div class="muted" id="mHint" style="margin-top:6px;line-height:1.5"></div>
     ${isInc ? '' : `<div style="margin-top:12px;font-weight:700">קטגוריה</div><div class="catgrid">${EXPENSE_CATS.map(c => `<button class="${m.cat === c ? 'on' : ''}" data-setcat="${esc(c)}"><b>${CATS[c].e}</b>${esc(c)}</button>`).join('')}</div>`}
@@ -2716,6 +2732,8 @@ function sheetManual(type, id){
 function manualHint(){
   const h = $('mHint'); if (!h) return;
   const bank = $('sheet').dataset.mmethod === 'bank', inc = $('sheet').querySelector('[data-savemanual]').dataset.mtype === 'income';
+  if ($('sheet').dataset.mmethod === 'card') { h.textContent = 'נספר מיד בתקציב ובמעקב היומי. כשהעסקה האמיתית תגיע מהכרטיס (אותו סכום, סביב אותו תאריך) - הרישום הזה יימחק לבד, בלי כפילות.'; const r = $('mRec'); if (r) { r.checked = false; r.closest('.switch').style.display = 'none'; } return; }
+  { const r = $('mRec'); if (r) r.closest('.switch').style.display = ''; }
   h.textContent = bank ? (inc ? 'יופיע בתזרים העו"ש כהכנסה צפויה, וכשייכנס לבנק יסומן "התקבל ✓" (בלי לספור פעמיים)' : 'יופיע בתזרים העו"ש כחיוב צפוי')
     : (inc ? 'נכנס לקופת המזומן - לא משפיע על יתרת הבנק' : 'יוצא מקופת המזומן - נספר בהוצאות ובתקציב');
 }
@@ -3286,6 +3304,7 @@ document.addEventListener('click', e => {
   if (a === 'afford') { sheetAfford(); return; }
   if (a === 'ask') { sheetAsk(); return; }
   if (a === 'upcoming') { sheetUpcoming(); return; }
+  if (a === 'addpending') { sheetManual('expense', null, 'card'); return; }
   if (a === 'askgo') { askRun(); return; }
   if (a === 'rate') { sheetRate(); return; }
   if (a === 'roastmode') { const d0 = roastData(), m = state.roastMode || (d0.hype ? 'hype' : 'roast'); state.roastMode = m === 'roast' ? 'hype' : 'roast'; render(); return; }
