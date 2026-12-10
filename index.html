@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.10-e';
+const APP_VERSION = '2026.12.10-f';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1420,6 +1420,13 @@ function cumByDay(mk, upto){
   for (let i = 1; i <= len; i++) d[i] += d[i - 1];
   return upto ? d.slice(0, upto + 1) : d;
 }
+// הוצאות לפי קטגוריה במחזור, כשהלוואות נספרות לפי מה שיורד בפועל (עד יום X במחזור, אם ניתן)
+function catSpendCyc(mk, upToDay){
+  const list = inMonth(mk).filter(t => !upToDay || cycleDay(t.date) <= upToDay), m = catSpend(list);
+  try { const L = fixedCycleItems(['הלוואות'], mk).list.filter(x => !upToDay || !x.when || cycleDay(x.when) <= upToDay).reduce((a, x) => a + x.exp, 0);
+    if (L > 0) m['הלוואות'] = L; } catch (e) {}
+  return m;
+}
 const catSpend = list => { const m = {}; list.filter(t => t.amount < 0 && !EXP_SKIP(t.cat)).forEach(t => m[t.cat] = (m[t.cat] || 0) - t.amount); return m; };
 
 // 1. קצב ההוצאות: המחזור הנוכחי מול הקודם ומול התקציב
@@ -1452,10 +1459,10 @@ function paceChart(){
 
 // 2. לאן הלך הכסף: דונאט לפי קטגוריה
 function donutChart(){
-  const cur = monthKey(todayStr()), m = catSpend(inMonth(cur)), ent = Object.entries(m).sort((x, y) => y[1] - x[1]);
+  const cur = monthKey(todayStr()), m = catSpendCyc(cur), ent = Object.entries(m).sort((x, y) => y[1] - x[1]);
   const total = ent.reduce((s, [, v]) => s + v, 0); if (!total) return '';
   const top = ent.slice(0, 6), rest = ent.slice(6).reduce((s, [, v]) => s + v, 0), segs = [...top.map(([c, v], i) => ({c, v, col: VIZ[i]})), ...(rest ? [{c: 'שאר הקטגוריות', v: rest, col: VIZ_OTHER}] : [])];
-  const prevDay = cycleDay(todayStr()), pm = catSpend(inMonth(prevMonth(cur)).filter(t => cycleDay(t.date) <= prevDay));
+  const prevDay = cycleDay(todayStr()), pm = catSpendCyc(prevMonth(cur), prevDay);
   const R = 62, r = 42, C = 80; let ang = -Math.PI / 2;
   const arc = (s, e) => { const g = 0.025, s2 = s + g / 2, e2 = e - g / 2, lg = e2 - s2 > Math.PI ? 1 : 0, P = (rad, t) => `${(C + rad * Math.cos(t)).toFixed(2)},${(C + rad * Math.sin(t)).toFixed(2)}`;
     return `M${P(R, s2)}A${R},${R} 0 ${lg} 1 ${P(R, e2)}L${P(r, e2)}A${r},${r} 0 ${lg} 0 ${P(r, s2)}Z`; };
@@ -1479,7 +1486,7 @@ function donutChart(){
 // 3. כל קטגוריה מול אותה נקודה במחזור הקודם (סטייה דו-כיוונית)
 function compareChart(){
   const cur = monthKey(todayStr()), day = cycleDay(todayStr());
-  const a = catSpend(inMonth(cur)), p = catSpend(inMonth(prevMonth(cur)).filter(t => cycleDay(t.date) <= day));
+  const a = catSpendCyc(cur, day), p = catSpendCyc(prevMonth(cur), day);
   if (!Object.keys(p).length) return '';
   const rows = [...new Set([...Object.keys(a), ...Object.keys(p)])].map(c => ({c, d: (a[c] || 0) - (p[c] || 0), now: a[c] || 0, then: p[c] || 0}))
     .filter(r => Math.abs(r.d) >= 30).sort((x, y) => Math.abs(y.d) - Math.abs(x.d)).slice(0, 7);
