@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.10-b';
+const APP_VERSION = '2026.12.10-c';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -464,11 +464,11 @@ function staleCard(){
   const days = d => Math.round((new Date(today) - new Date(d)) / 864e5);
   // חשבון שסימנת "לא בשימוש" - שקט עד שתיכנס בו תנועה חדשה
   const mute = LS.get('staleMute', {});
-  const stale = Object.entries(last).filter(([a, d]) => days(d) >= (a.includes('-') ? 3 : 7) && mute[a] !== d).sort((x, y) => x[1].localeCompare(y[1]));
+  const stale = Object.entries(last).filter(([a, d]) => days(d) >= (a.includes('-') ? 5 : 7) && mute[a] !== d).sort((x, y) => x[1].localeCompare(y[1]));
   if (!stale.length) return '';
   return `<div class="card" style="border:1px solid rgba(245,176,65,.45);background:rgba(245,176,65,.08)">
-    <div style="font-weight:700">⚠️ ${stale.map(([a]) => esc(accLabel(a))).join(', ')} לא ${stale.length > 1 ? 'התעדכנו' : 'התעדכן'}</div>
-    <div style="font-size:13px;color:var(--muted);margin-top:6px;line-height:1.6">כנראה נדרש קוד SMS בסנכרון. פתח את כספיון במחשב ← סנכרון ← הקלד את הקוד.</div>
+    <div style="font-weight:700">⏳ אין תנועות חדשות מ${stale.map(([a]) => esc(accLabel(a))).join(', ')}</div>
+    <div style="font-size:13px;color:var(--muted);margin-top:6px;line-height:1.6">אם כספיון רץ בלי שגיאות - הכל בסדר, פשוט עוד לא נרשמו תנועות סופיות (עסקאות "בתהליך" נכנסות רק אחרי שנרשמות). אם כספיון מבקש קוד SMS - הזן אותו.</div>
     ${stale.map(([a, d]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;font-size:13px">
       <span>${esc(accLabel(a))}<div style="font-size:11.5px;color:var(--dim)">תנועה אחרונה ב-<span class="num">${dm(d)}</span> (לפני ${days(d)} ימים)</div></span>
       <button class="chip" data-mutestale="${esc(a)}" data-mdate="${d}" style="flex:none">🔕 השתק עד שימוש הבא</button></div>`).join('')}
