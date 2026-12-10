@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.10-d';
+const APP_VERSION = '2026.12.10-e';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -501,7 +501,9 @@ function viewHome(){
   const prevSame = sumExp(prevList.filter(t => cycleDay(t.date) <= dayN));
   const diff = exp - prevSame;
   const cmp = prevList.length ? `<span class="pill ${diff > 0 ? 'bad' : 'good'}">${diff > 0 ? '▲' : '▼'} <span class="num">${fmt(diff)}</span> ${diff > 0 ? 'יותר' : 'פחות'} מ${isCur ? 'אותה נקודה ב' : ''}חודש שעבר</span>` : '';
-  const cats = byCat(list), top = cats.slice(0, 5);
+  // הלוואות: לפי מה שיורד בפועל במחזור (כולל ישראכרט/מקס/הו"ק מהעו"ש), כמו בכרטיס ההלוואות ובלשונית ההוצאות
+  const cats = (() => { const c = byCat(list); try { const L = fixedCycleItems(['הלוואות'], mk).total; const i = c.findIndex(x => x[0] === 'הלוואות');
+    if (L > 0) { if (i >= 0) c[i] = ['הלוואות', L]; else c.push(['הלוואות', L]); c.sort((a, b) => b[1] - a[1]); } } catch (e) {} return c; })(), top = cats.slice(0, 5), catTot = cats.reduce((a, x) => a + x[1], 0) || 1;
   const future = TX.filter(t => t.date > todayStr() && t.amount < 0);
   const futureSum = sumExp(future);
 
@@ -533,19 +535,18 @@ function viewHome(){
   <div class="card chart">
     <h3>קצב הוצאות</h3>
     ${paceChart(mk)}
-    <div class="legend"><span><i style="background:#7C5CFF"></i>החודש</span><span><i style="background:#5E6880"></i>חודש קודם</span></div>
   </div>
 
   <div class="card">
     <h3>לאן הלך הכסף <a data-go="tx">הכל</a></h3>
-    ${top.length ? `<div class="donutwrap">${donut(cats, exp)}
+    ${top.length ? `<div class="donutwrap">${donut(cats, catTot)}
       <div class="grow">${top.slice(0, 4).map(([c, v]) => `<div style="display:flex;align-items:center;gap:8px;font-size:13px;padding:3px 0">
         <i style="width:9px;height:9px;border-radius:3px;background:${CATS[c].c};display:inline-block"></i>
-        <span class="grow">${esc(c)}</span><b class="num">${Math.round(v / exp * 100)}%</b></div>`).join('')}</div></div>
+        <span class="grow">${esc(c)}</span><b class="num">${Math.round(v / catTot * 100)}%</b></div>`).join('')}</div></div>
     ${top.map(([c, v]) => `<div class="catrow" data-cat="${esc(c)}">
       <div class="ico" style="background:${CATS[c].c}22">${CATS[c].e}</div>
       <div class="grow"><div class="name">${esc(c)}</div><div class="bar"><div style="width:${v / top[0][1] * 100}%;background:${CATS[c].c}"></div></div></div>
-      <div><div class="amt num">${fmt(v)}</div><div class="pct">${Math.round(v / exp * 100)}%</div></div>
+      <div><div class="amt num">${fmt(v)}</div><div class="pct">${Math.round(v / catTot * 100)}%</div></div>
     </div>`).join('')}` : '<div class="empty">אין הוצאות בחודש הזה</div>'}
   </div>
 
