@@ -1,4 +1,4 @@
-' מריץ את הסנכרון ברקע, בלי חלון
+' Kalkalili Sync - runs the sync in the background without a window
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh = CreateObject("WScript.Shell")
 sh.CurrentDirectory = fso.GetParentFolderName(WScript.ScriptFullName)
