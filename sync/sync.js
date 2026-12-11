@@ -133,7 +133,9 @@ async function main() {
           results.push({ companyId, ok: true, accounts }); delete bo[companyId];
         } else {
           log(`[${companyId}] FAILED - ${r.errorType} ${r.errorMessage || ''}`);
-          results.push({ companyId, ok: false, error: r.errorType || 'GENERIC', message: String(r.errorMessage || '').slice(0, 300) }); bo[companyId] = Date.now();
+          results.push({ companyId, ok: false, error: r.errorType || 'GENERIC', message: String(r.errorMessage || '').slice(0, 300) });
+          // המתנה של 6 שעות רק כשהבעיה בכניסה (קוד SMS / סיסמה / timeout בכניסה). תקלה זמנית במשיכת נתונים - מנסים שוב בשעה הבאה
+          if (/TIMEOUT|TWO_FACTOR|INVALID_PASSWORD|CHANGE_PASSWORD|ACCOUNT_BLOCKED/.test(String(r.errorType)) || /redirect/i.test(String(r.errorMessage || ''))) bo[companyId] = Date.now();
         }
       } catch (e) {
         log(`[${companyId}] ERROR - ${e.message}`);
