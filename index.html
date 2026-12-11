@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.10-f';
+const APP_VERSION = '2026.12.11-a';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -616,7 +616,10 @@ function cashflow(){
   const raw = state.cache?.transactions || [], today = todayStr(), horizon = addDays(today, 30);
   const isB = t => (t.account || '').includes('-');
   const anchor = state.balance;
-  const now = anchor ? anchor.amount + raw.filter(t => isB(t) && t.date > anchor.date && t.date <= today).reduce((s, t) => s + t.amount, 0) : null;
+  // יתרה = מה שהזנת + תנועות בנק שהגיעו אחרי ההזנה. תנועה מאותו יום שנקלטה רק אחרי ההזנה (חיוב שירד בערב) - נספרת;
+  // מה שכבר היה בגיליון ברגע ההזנה - כבר כלול ביתרה שהזנת
+  const bk = t => t.date + '|' + Math.round(t.amount * 100) + '|' + t.description, known = anchor?.known ? new Set(anchor.known) : null;
+  const now = anchor ? anchor.amount + raw.filter(t => isB(t) && t.date <= today && (known ? t.date >= anchor.date && !known.has(bk(t)) : t.date > anchor.date)).reduce((s, t) => s + t.amount, 0) : null;
   const events = [];
   // חיובי כרטיסי אשראי - לפי תאריך החיוב של כל עסקה
   const bills = {};
@@ -3394,7 +3397,8 @@ document.addEventListener('click', e => {
   if (a === 'cfdetail') sheetCashflow();
   if (a === 'savebal') {
     const v = $('balAmt').value; if (v === '') { toast('הזן יתרה'); return; }
-    state.balance = {amount: +v, date: todayStr()}; LS.set('balance', state.balance); closeSheet(); render(); toast('היתרה נשמרה');
+    { const raw = state.cache?.transactions || [], d0 = addDays(todayStr(), -7);
+      state.balance = {amount: +v, date: todayStr(), known: raw.filter(t => (t.account || '').includes('-') && t.date >= d0).map(t => t.date + '|' + Math.round(t.amount * 100) + '|' + t.description)}; } LS.set('balance', state.balance); closeSheet(); render(); toast('היתרה נשמרה');
   }
   if (a === 'monthinc') { if (!state.plan) { toast('קודם בונים תקציב בלשונית תקציב'); return; } sheetMonthInc(); }
   if (a === 'incnormal') { state.monthInc[state.month] = {income: state.regInc?.amount ?? state.plan.income, extraTo: 'saving'}; LS.set('monthInc', state.monthInc); render(); toast('מעולה - חודש רגיל'); }
