@@ -94,16 +94,23 @@ function writeSync_(body) {
   sh.getRange('A:N').setNumberFormat('@'); // טקסט - כדי שגוגל לא ישנה תאריכים ומספרי חשבון
   const last = sh.getLastRow();
   let rows = last > 1 ? sh.getRange(2, 1, last - 1, HEAD.length).getValues().map(r => r.map(String)) : [];
+  const na = a => String(a).replace(/^0+/, ''); // "0764" ו-764 הם אותו חשבון
+  st.getRange('B:B').setNumberFormat('@');
   const touched = {};
-  body.results.filter(r => r.ok).forEach(r => (r.accounts || []).forEach(a => touched[String(a.accountNumber)] = 1));
+  body.results.filter(r => r.ok).forEach(r => (r.accounts || []).forEach(a => touched[na(a.accountNumber)] = 1));
   // עסקאות בקליטה מתחלפות בכל סנכרון: מה שנרשם סופית מגיע כשורה רגילה, ומה שבוטל - נעלם
-  rows = rows.filter(r => !(r[12] === 'pending' && touched[r[5]]));
+  rows = rows.filter(r => !(r[12] === 'pending' && touched[na(r[5])]));
   const idx = {}; rows.forEach((r, i) => idx[r[6]] = i);
   let added = 0, updated = 0, pending = 0;
   const now = new Date().toISOString();
-  const stRows = st.getLastRow() > 1 ? st.getRange(2, 1, st.getLastRow() - 1, ST_HEAD.length).getValues() : [];
-  const stIdx = {}; stRows.forEach((r, i) => stIdx[r[0] + '|' + r[1]] = i);
+  const stRows = [], stIdx = {};
+  // קורא את שורות המצב ומאחד כפילויות (אותו חשבון עם/בלי 0 בהתחלה) - נשארת האחרונה
+  (st.getLastRow() > 1 ? st.getRange(2, 1, st.getLastRow() - 1, ST_HEAD.length).getValues() : []).forEach(r => {
+    r[1] = na(r[1]); const k = r[0] + '|' + r[1];
+    if (k in stIdx) stRows[stIdx[k]] = r; else { stIdx[k] = stRows.length; stRows.push(r); }
+  });
   const setSt = (company, account, patch) => {
+    account = na(account);
     const k = company + '|' + account;
     if (!(k in stIdx)) { stIdx[k] = stRows.length; stRows.push([company, account, '', '', '', '', '']); }
     const r = stRows[stIdx[k]];
