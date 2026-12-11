@@ -13,6 +13,9 @@ const LOGIN = args.includes('--login') ? (args[args.indexOf('--login') + 1] || '
 const FORCE = args.includes('--now') || !!LOGIN;
 const DAYS_BACK = 60;
 const LOCK = path.join(HOME, 'sync.lock');
+const BACKOFF = path.join(HOME, 'backoff.json');
+const readBackoff = () => { try { return JSON.parse(fs.readFileSync(BACKOFF, 'utf8')); } catch (e) { return {}; } };
+const writeBackoff = b => { try { fs.writeFileSync(BACKOFF, JSON.stringify(b)); } catch (e) {} };
 
 const jlmDay = iso => iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' }) : '';
 
@@ -48,10 +51,11 @@ async function scrapeOne(companyId, creds, visible) {
   if (!exe) throw new Error('No browser found (Edge/Chrome)');
   const browser = await puppeteer.launch({
     executablePath: exe,
-    headless: visible ? false : true,
+    // לא headless: הבנק מזהה דפדפן "בלי מסך" כמכשיר חדש ושולח קוד SMS. ברקע החלון פשוט מחוץ למסך.
+    headless: false,
     userDataDir: path.join(PROFILES, companyId),
-    defaultViewport: visible ? null : { width: 1280, height: 900 },
-    args: ['--lang=he-IL', '--disable-blink-features=AutomationControlled'],
+    defaultViewport: null,
+    args: ['--lang=he-IL', '--disable-blink-features=AutomationControlled', ...(visible ? [] : ['--window-position=-32000,-32000', '--window-size=1280,900'])],
   });
   try {
     const scraper = createScraper({
@@ -113,8 +117,10 @@ async function main() {
   if (!takeLock()) { log('another sync is still running - skipping'); return; }
   try {
     const list = LOGIN ? [LOGIN] : cfg.companies;
-    const results = [];
+    const results = [], bo = readBackoff();
     for (const companyId of list) {
+      // אחרי כישלון - מחכים 6 שעות לפני ניסיון חוזר ברקע, כדי שהבנק לא ישלח SMS כל שעה
+      if (!FORCE && bo[companyId] && Date.now() - bo[companyId] < 6 * 36e5) { log(`[${companyId}] waiting after last failure - skipped (run login.bat / sync-now.bat to retry now)`); continue; }
       const creds = cfg.secrets[companyId];
       if (!creds) { log(`[${companyId}] no credentials - skipping`); continue; }
       const t0 = Date.now();
@@ -124,16 +130,17 @@ async function main() {
           const accounts = toRows(companyId, r);
           const n = accounts.reduce((a, x) => a + x.txns.length, 0), p = accounts.reduce((a, x) => a + x.txns.filter(t => t.status === 'pending').length, 0);
           log(`[${companyId}] OK - ${accounts.length} accounts, ${n} transactions (${p} pending), ${Math.round((Date.now() - t0) / 1000)}s`);
-          results.push({ companyId, ok: true, accounts });
+          results.push({ companyId, ok: true, accounts }); delete bo[companyId];
         } else {
           log(`[${companyId}] FAILED - ${r.errorType} ${r.errorMessage || ''}`);
-          results.push({ companyId, ok: false, error: r.errorType || 'GENERIC', message: String(r.errorMessage || '').slice(0, 300) });
+          results.push({ companyId, ok: false, error: r.errorType || 'GENERIC', message: String(r.errorMessage || '').slice(0, 300) }); bo[companyId] = Date.now();
         }
       } catch (e) {
         log(`[${companyId}] ERROR - ${e.message}`);
         results.push({ companyId, ok: false, error: 'CRASH', message: String(e.message).slice(0, 300) });
       }
     }
+    writeBackoff(bo);
     if (!results.length) return;
     const j = await post(cfg, { action: 'sync', runAt: new Date().toISOString(), results });
     log(`sent to sheet: +${j.added || 0} new, ${j.updated || 0} updated, ${j.pending || 0} pending`);
