@@ -30,10 +30,24 @@ const freeLock = () => { try { fs.unlinkSync(LOCK); } catch (e) {} };
 
 const ask = q => new Promise(res => { process.stdout.write(q); process.stdin.resume(); process.stdin.once('data', d => { process.stdin.pause(); res(String(d).trim()); }); });
 
+// איזה דפדפן להפעיל: Chrome של puppeteer אם הורד בהצלחה, אחרת Edge (מותקן בכל Windows) או Chrome רגיל
+function findBrowser() {
+  const cands = [];
+  try { cands.push(puppeteer.executablePath()); } catch (e) {}
+  const pf = process.env['ProgramFiles'] || 'C:\\Program Files', pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', la = process.env.LOCALAPPDATA || '';
+  cands.push(path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'), path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'), path.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(la, 'Google', 'Chrome', 'Application', 'chrome.exe'));
+  return cands.find(p => p && fs.existsSync(p));
+}
+
 async function scrapeOne(companyId, creds, visible) {
   const startDate = new Date(Date.now() - DAYS_BACK * 864e5);
   // פרופיל דפדפן קבוע לכל חברה: הבנק "זוכר" את המחשב, ולא מבקש קוד SMS בכל פעם
+  const exe = findBrowser();
+  if (!exe) throw new Error('No browser found (Edge/Chrome)');
   const browser = await puppeteer.launch({
+    executablePath: exe,
     headless: visible ? false : true,
     userDataDir: path.join(PROFILES, companyId),
     defaultViewport: visible ? null : { width: 1280, height: 900 },
