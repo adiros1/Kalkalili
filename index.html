@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.11-b';
+const APP_VERSION = '2026.12.11-c';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -717,19 +717,28 @@ function depositCard(){
   // מתי צריך להפקיד: לפני היום הראשון שבו היתרה יורדת מתחת ליעד
   const firstBelow = target => { let b = cf.now; if (b < target) return today; for (const e of cf.events) { b += e.amount; if (b < target) return e.date; } return null; };
   const by = d => !d ? '' : d <= today ? 'עד היום' : `עד ${dayLabel(addDays(d, -1))}`;
-  const card = (title, sub, amt, accent) => `<div style="background:${accent ? 'rgba(255,107,122,.12)' : 'rgba(124,92,255,.12)'};border-radius:14px;padding:12px;margin-top:8px">
+  const card = (title, sub, amt, accent, low, cashLeft) => { low = low == null ? min.bal + amt : low; cashLeft = cashLeft == null ? cashAfter - amt : cashLeft; return `<div style="background:${accent ? 'rgba(255,107,122,.12)' : 'rgba(124,92,255,.12)'};border-radius:14px;padding:12px;margin-top:8px">
       <div style="font-weight:700;font-size:15px">${title}</div>
       <div style="font-size:12.5px;color:var(--muted);margin-top:4px;line-height:1.5">${sub}</div>
-      <div style="display:flex;gap:14px;margin-top:8px;font-size:12.5px;flex-wrap:wrap"><span>הנקודה הנמוכה אחרי: <b class="num" style="color:${min.bal + amt < 0 ? 'var(--red)' : 'var(--green)'}">${sfmt(min.bal + amt)}</b></span><span>מזומן שיישאר: <b class="num">${sfmt(cashAfter - amt)}</b></span></div>
-    </div>`;
+      <div style="display:flex;gap:14px;margin-top:8px;font-size:12.5px;flex-wrap:wrap"><span>הנקודה הנמוכה אחרי: <b class="num" style="color:${low < 0 ? 'var(--red)' : 'var(--green)'}">${sfmt(low)}</b></span><span>מזומן שיישאר: <b class="num">${sfmt(cashLeft)}</b></span></div>
+    </div>`; };
   let rec = '';
   if (!needZero) rec = `<div class="pill good" style="white-space:normal;margin-top:8px">✅ אין צורך להפקיד - העו"ש נשאר בפלוס עד ה-15</div>`;
   else {
     // 1. חובה: מה שצריך כדי לא לחרוג מהמסגרת
     if (needLimit) {
-      const a = Math.min(needLimit, canGive);
-      rec += card(`⚠️ חובה: להפקיד <span class="num">${fmt(a)}</span> ${by(firstBelow(-lim))}`,
-        a >= needLimit ? `בלי זה החשבון יחרוג מהמסגרת (${fmt(lim)}) ב-${fmt(needLimit)}${minAll.date > d15 ? ` - כולל החיובים עד ${dm(minAll.date)}, כך שהפקדה אחת מכסה את כולם` : ''} - ואז חיובים עלולים לחזור, והריבית על החריגה גבוהה יותר.` : `<b style="color:var(--red)">המזומן לא מספיק - גם אחרי ההפקדה תהיה חריגה של ${fmt(needLimit - a)}.</b> כדאי לדבר עם הבנק על הגדלת מסגרת זמנית.`, a, true);
+      // מפרידים: מה שחייב להיכנס עד ה-15 (המחזור הזה), ומה שנדרש רק לחיובים של המחזור הבא
+      const needNow = Math.min(needLimit, Math.max(0, Math.ceil(-min.bal - lim)));
+      const a = Math.min(needNow, canGive), later = needLimit - needNow, b = Math.min(later, canGive - a);
+      if (needNow) rec += card(`⚠️ חובה עכשיו: להפקיד <span class="num">${fmt(a)}</span> ${by(firstBelow(-lim))}`,
+        a >= needNow ? `בלי זה החשבון יחרוג מהמסגרת (${fmt(lim)}) ב-${fmt(needNow)} עוד לפני ה-15 - ואז חיובים עלולים לחזור, והריבית על החריגה גבוהה יותר.` : `<b style="color:var(--red)">המזומן לא מספיק - גם אחרי ההפקדה תהיה חריגה של ${fmt(needNow - a)}.</b> כדאי לדבר עם הבנק על הגדלת מסגרת זמנית.`, a, true);
+      if (later) {
+        let bb = cf.now + a, laterBy = null;
+        for (const e of cf.events) { bb += e.amount; if (e.date > d15 && bb < -lim) { laterBy = e.date; break; } }
+        rec += card(`📅 בהמשך, לא דחוף: עוד <span class="num">${fmt(b)}</span>${laterBy ? ` עד ${dayLabel(addDays(laterBy, -1))}` : ''}`,
+          `זה בשביל החיובים של המחזור הבא (עד ${dm(minAll.date)}). עד ה-15 אין צורך - אפשר להפקיד את זה מהמזומן שנכנס, מתי שנוח לפני התאריך.${b < later ? ` <b style="color:var(--red)">חסרים ${fmt(later - b)} גם אחרי זה.</b>` : ''}`,
+          b, false, minAll.bal + a + b, cashAfter - a - b);
+      }
     }
     // 2. מומלץ: לסגור את המינוס כולו (חוסך ריבית), כמה שהמזומן מאפשר
     const full = Math.min(needZero, canGive);
