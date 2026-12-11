@@ -55,7 +55,7 @@ async function scrapeOne(companyId, creds, visible) {
     headless: false,
     userDataDir: path.join(PROFILES, companyId),
     defaultViewport: null,
-    args: ['--lang=he-IL', '--disable-blink-features=AutomationControlled', ...(visible ? [] : ['--window-position=-32000,-32000', '--window-size=1280,900'])],
+    args: ['--lang=he-IL', '--disable-blink-features=AutomationControlled', ...(visible ? ['--window-position=60,40', '--window-size=1200,850'] : ['--window-position=-32000,-32000', '--window-size=1280,900'])],
   });
   try {
     const scraper = createScraper({
