@@ -1,0 +1,11 @@
+{
+  "name": "kalkalili-sync",
+  "version": "1.0.0",
+  "private": true,
+  "description": "כלכלילי - סנכרון בנק וכרטיסי אשראי מהמחשב לגיליון Google",
+  "main": "sync.js",
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "israeli-bank-scrapers": "^6.9.0"
+  }
+}

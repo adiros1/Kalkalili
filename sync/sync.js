@@ -1,0 +1,131 @@
+// כלכלילי סנכרון - מושך תנועות (כולל עסקאות בקליטה) ויתרות מהבנק ומהכרטיסים, ושולח לגיליון Google שלך.
+// הרצה רגילה (מתוזמנת):   node sync.js
+// כניסה ידנית עם חלון (קוד SMS בפעם הראשונה):   node sync.js --login hapoalim
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { createScraper } = require('israeli-bank-scrapers');
+const puppeteer = require('puppeteer');
+const { HOME, PROFILES, COMPANIES, loadConfig, log } = require('./lib');
+
+const args = process.argv.slice(2);
+const LOGIN = args.includes('--login') ? (args[args.indexOf('--login') + 1] || 'hapoalim') : null;
+const FORCE = args.includes('--now') || !!LOGIN;
+const DAYS_BACK = 60;
+const LOCK = path.join(HOME, 'sync.lock');
+
+const jlmDay = iso => iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' }) : '';
+
+function takeLock() {
+  try {
+    if (fs.existsSync(LOCK)) {
+      const t = +fs.readFileSync(LOCK, 'utf8');
+      if (Date.now() - t < 20 * 60 * 1000) return false; // הרצה אחרת עדיין רצה
+    }
+    fs.writeFileSync(LOCK, String(Date.now()));
+    return true;
+  } catch (e) { return true; }
+}
+const freeLock = () => { try { fs.unlinkSync(LOCK); } catch (e) {} };
+
+const ask = q => new Promise(res => { process.stdout.write(q); process.stdin.resume(); process.stdin.once('data', d => { process.stdin.pause(); res(String(d).trim()); }); });
+
+async function scrapeOne(companyId, creds, visible) {
+  const startDate = new Date(Date.now() - DAYS_BACK * 864e5);
+  // פרופיל דפדפן קבוע לכל חברה: הבנק "זוכר" את המחשב, ולא מבקש קוד SMS בכל פעם
+  const browser = await puppeteer.launch({
+    headless: visible ? false : true,
+    userDataDir: path.join(PROFILES, companyId),
+    defaultViewport: visible ? null : { width: 1280, height: 900 },
+    args: ['--lang=he-IL', '--disable-blink-features=AutomationControlled'],
+  });
+  try {
+    const scraper = createScraper({
+      companyId, startDate, combineInstallments: false, showBrowser: !!visible,
+      browser, skipCloseBrowser: true, futureMonthsToScrape: 2,
+      defaultTimeout: visible ? 180000 : 60000,
+    });
+    const r = await scraper.scrape(creds);
+    if (visible && !r.success) {
+      log(`[${companyId}] login not finished: ${r.errorType} ${r.errorMessage || ''}`);
+      await ask('\n>>> If the bank asked for an SMS code: type it in the browser window, finish logging in (tick "remember this device" if offered),\n>>> then come back here and press Enter... ');
+    }
+    return r;
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+function toRows(companyId, result) {
+  return (result.accounts || []).map(acc => ({
+    companyId,
+    accountNumber: String(acc.accountNumber || ''),
+    balance: typeof acc.balance === 'number' ? acc.balance : null,
+    txns: (acc.txns || []).map(t => ({
+      // אותו מבנה hash כמו כספיון - כדי שלא ייווצרו כפילויות מול השורות הקיימות
+      hash: `${t.date}_${t.chargedAmount}_${t.description}_${t.memo || ''}_${companyId}_${acc.accountNumber}`,
+      date: jlmDay(t.date),
+      amount: t.chargedAmount,
+      description: t.description || '',
+      memo: t.memo || '',
+      category: t.category || '',
+      account: String(acc.accountNumber || ''),
+      currency: t.originalCurrency || '',
+      originalAmount: t.originalAmount,
+      chargeDate: jlmDay(t.processedDate),
+      id: t.identifier != null ? String(t.identifier) : '',
+      type: t.type || '',
+      status: t.status || 'completed',
+    })),
+  }));
+}
+
+async function post(cfg, payload) {
+  const res = await fetch(cfg.url, {
+    method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ key: cfg.secrets.syncKey, ...payload }), redirect: 'follow',
+  });
+  const text = await res.text();
+  let j; try { j = JSON.parse(text); } catch (e) { throw new Error('Unexpected answer from Apps Script: ' + text.slice(0, 200)); }
+  if (!j.ok) throw new Error('Apps Script refused: ' + (j.error || 'unknown'));
+  return j;
+}
+
+async function main() {
+  const cfg = loadConfig();
+  if (!cfg) { console.log('Not set up yet. Run setup.bat first.'); process.exitCode = 1; return; }
+  const h = +new Date().toLocaleString('en-US', { timeZone: 'Asia/Jerusalem', hour: '2-digit', hour12: false });
+  if (!FORCE && h >= 1 && h < 6) return; // לא מסנכרנים באמצע הלילה
+  if (!takeLock()) { log('another sync is still running - skipping'); return; }
+  try {
+    const list = LOGIN ? [LOGIN] : cfg.companies;
+    const results = [];
+    for (const companyId of list) {
+      const creds = cfg.secrets[companyId];
+      if (!creds) { log(`[${companyId}] no credentials - skipping`); continue; }
+      const t0 = Date.now();
+      try {
+        const r = await scrapeOne(companyId, creds, !!LOGIN);
+        if (r.success) {
+          const accounts = toRows(companyId, r);
+          const n = accounts.reduce((a, x) => a + x.txns.length, 0), p = accounts.reduce((a, x) => a + x.txns.filter(t => t.status === 'pending').length, 0);
+          log(`[${companyId}] OK - ${accounts.length} accounts, ${n} transactions (${p} pending), ${Math.round((Date.now() - t0) / 1000)}s`);
+          results.push({ companyId, ok: true, accounts });
+        } else {
+          log(`[${companyId}] FAILED - ${r.errorType} ${r.errorMessage || ''}`);
+          results.push({ companyId, ok: false, error: r.errorType || 'GENERIC', message: String(r.errorMessage || '').slice(0, 300) });
+        }
+      } catch (e) {
+        log(`[${companyId}] ERROR - ${e.message}`);
+        results.push({ companyId, ok: false, error: 'CRASH', message: String(e.message).slice(0, 300) });
+      }
+    }
+    if (!results.length) return;
+    const j = await post(cfg, { action: 'sync', runAt: new Date().toISOString(), results });
+    log(`sent to sheet: +${j.added || 0} new, ${j.updated || 0} updated, ${j.pending || 0} pending`);
+  } finally {
+    freeLock();
+  }
+}
+
+main().catch(e => { log('FATAL ' + e.message); freeLock(); process.exitCode = 1; });

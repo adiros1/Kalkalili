@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.11-a';
+const APP_VERSION = '2026.12.11-b';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -306,7 +306,7 @@ function processData(){
     const cardCharge = !routedLoan && isBank && t.amount < 0 && CARD_CHARGE_RX.test(t.description + ' ' + t.memo);
     const inst = (t.memo || '').match(/(\d+)\s*מתוך\s*(\d+)/);
     const cat = routedLoan && !state.overrides[txKey(t)] && !state.merchant[t.description] ? 'הלוואות' : categorize(t);
-    return {...t, isBank, cardCharge, cat, note: state.notes[txKey(t)] || '', installment: inst ? `${inst[1]}/${inst[2]}` : null};
+    return {...t, isBank, cardCharge, cat, note: state.notes[txKey(t)] || '', installment: inst ? `${inst[1]}/${inst[2]}` : null, live: t.status === 'pending' || undefined};
   }).filter(t => !(state.hideCardCharges && t.cardCharge));
   // פיצול: תנועה אחת -> כמה קטגוריות (למשל משיכה: 5,300 שכירות + 700 חשמל)
   const extra = [];
@@ -381,7 +381,7 @@ async function refresh(silent){
   state.loading = true; render();
   try {
     const data = await fetchData();
-    state.cache = {updated: data.updated, transactions: data.transactions};
+    state.cache = {updated: data.updated, transactions: data.transactions, accounts: data.accounts || []};
     LS.set('cache', state.cache);
     processData();
     if (!silent) toast('הנתונים עודכנו ✓');
@@ -398,7 +398,7 @@ function txRow(t){
     <div class="ico" style="background:${c.c}22">${c.e}</div>
     <div class="grow">
       <div class="d">${esc(t.description)}${t.installment ? `<span class="tag">${t.installment}</span>` : ''}</div>
-      <div class="m">${worthOf(txKey(t)) === -1 ? '👎 · ' : worthOf(txKey(t)) === 1 ? '👍 · ' : ''}${tagsOf(txKey(t)).map(g => `<span style="color:var(--accent2)">#${esc(g)}</span> · `).join('')}${LS.get('refunds', {})[txKey(t)] && !LS.get('refunds', {})[txKey(t)].done ? '↩️ · ' : ''}${t.note ? `📝 ${esc(t.note)} · ` : ''}${t.date > todayStr() ? '<b style="color:#FBBF24;font-weight:600">עתידי</b> · ' : ''}${esc(t.cat)} · ${esc(accLabel(t.account))}</div>
+      <div class="m">${worthOf(txKey(t)) === -1 ? '👎 · ' : worthOf(txKey(t)) === 1 ? '👍 · ' : ''}${tagsOf(txKey(t)).map(g => `<span style="color:var(--accent2)">#${esc(g)}</span> · `).join('')}${LS.get('refunds', {})[txKey(t)] && !LS.get('refunds', {})[txKey(t)].done ? '↩️ · ' : ''}${t.note ? `📝 ${esc(t.note)} · ` : ''}${t.live ? '<b style="color:#60A5FA;font-weight:600">⏳ בקליטה</b> · ' : ''}${t.date > todayStr() ? '<b style="color:#FBBF24;font-weight:600">עתידי</b> · ' : ''}${esc(t.cat)} · ${esc(accLabel(t.account))}</div>
     </div>
     <div class="a num ${t.amount > 0 ? 'in' : ''}">${t.amount > 0 ? '+' : ''}${fmt2(t.amount)}</div>
   </div>`;
@@ -457,7 +457,26 @@ function loansCard(list){
     <div class="kv" style="border-top:2px solid var(--line);font-size:16px"><b>סה"כ</b><b class="num" style="color:var(--red)">${fmt(L.total)}</b></div>
   </div>`;
 }
+const CO_NAME = {hapoalim: 'בנק הפועלים', visaCal: 'כאל', isracard: 'ישראכרט', max: 'מקס'};
+function syncErrText(co, err){
+  if (/INVALID_PASSWORD/.test(err)) return 'הסיסמה לא התקבלה - הרץ במחשב את setup.bat ועדכן אותה.';
+  if (/CHANGE_PASSWORD/.test(err)) return 'האתר מבקש להחליף סיסמה - החלף באתר, ואז עדכן ב-setup.bat.';
+  if (/ACCOUNT_BLOCKED/.test(err)) return 'החשבון נחסם באתר - צריך לשחרר מול החברה.';
+  if (co === 'hapoalim') return 'כנראה הבנק ביקש קוד SMS. לחיצה כפולה על login.bat במחשב, והקלדת הקוד בחלון.';
+  return 'הסנכרון נכשל. אם זה חוזר - שלח צילום של הלוג (sync.log).';
+}
+function syncCard(){
+  const A = state.cache?.accounts || []; if (!A.length) return null; // אין כלי סנכרון - הכרטיס הישן
+  const bad = {}; A.forEach(a => { const old = !a.lastOk || Date.now() - new Date(a.lastOk) > 8 * 36e5; if (a.error || old) bad[a.company] = bad[a.company] || a; });
+  const L = Object.entries(bad); if (!L.length) return '';
+  return `<div class="card" style="border:1px solid rgba(245,176,65,.45);background:rgba(245,176,65,.08)">
+    <div style="font-weight:700">⚠️ ${L.map(([c]) => CO_NAME[c] || c).join(', ')} - הסנכרון לא עבר</div>
+    ${L.map(([c, a]) => `<div style="font-size:13px;color:var(--muted);margin-top:8px;line-height:1.6"><b style="color:var(--text)">${CO_NAME[c] || c}:</b> ${syncErrText(c, a.error || '')}
+      <div style="font-size:11.5px;color:var(--dim)">סנכרון מוצלח אחרון: ${a.lastOk ? agoTxt(a.lastOk) : 'עוד לא'}</div></div>`).join('')}
+  </div>`;
+}
 function staleCard(){
+  { const sc = syncCard(); if (sc !== null) return sc; }
   const raw = state.cache?.transactions || []; if (!raw.length) return '';
   const today = todayStr(), last = {};
   raw.forEach(t => { const a = t.account || ''; if (!last[a] || t.date > last[a]) last[a] = t.date; });
@@ -612,6 +631,15 @@ function regularIncomeStatus(){
   const amount = state.monthInc[cur]?.income ?? state.plan?.income ?? incTx.amount;
   return rec ? {received: true, date: rec.date, amount: rec.amount, desc: rec.description} : {received: false, date: nextOccur(day), amount, desc: incTx.description};
 }
+// יתרה אמיתית מהבנק (כלי הסנכרון שלנו) - אם עדכנית, היא גוברת על יתרה שהוזנה ידנית
+function liveBalance(){
+  const A = (state.cache?.accounts || []).filter(a => a.account.includes('-') && a.balance !== null && a.balanceAt);
+  if (!A.length) return null;
+  const at = A.map(a => a.balanceAt).sort().pop();
+  if (Date.now() - new Date(at) > 3 * 864e5) return null;
+  return {amount: A.reduce((s, a) => s + a.balance, 0), at};
+}
+const agoTxt = iso => { const m = Math.round((Date.now() - new Date(iso)) / 6e4); return m < 2 ? 'עכשיו' : m < 60 ? `לפני ${m} דק'` : m < 1440 ? `לפני ${Math.round(m / 60)} שע'` : `לפני ${Math.round(m / 1440)} ימים`; };
 function cashflow(){
   const raw = state.cache?.transactions || [], today = todayStr(), horizon = addDays(today, 30);
   const isB = t => (t.account || '').includes('-');
@@ -619,11 +647,15 @@ function cashflow(){
   // יתרה = מה שהזנת + תנועות בנק שהגיעו אחרי ההזנה. תנועה מאותו יום שנקלטה רק אחרי ההזנה (חיוב שירד בערב) - נספרת;
   // מה שכבר היה בגיליון ברגע ההזנה - כבר כלול ביתרה שהזנת
   const bk = t => t.date + '|' + Math.round(t.amount * 100) + '|' + t.description, known = anchor?.known ? new Set(anchor.known) : null;
-  const now = anchor ? anchor.amount + raw.filter(t => isB(t) && t.date <= today && (known ? t.date >= anchor.date && !known.has(bk(t)) : t.date > anchor.date)).reduce((s, t) => s + t.amount, 0) : null;
+  const bankBal = liveBalance();
+  const now = bankBal ? bankBal.amount : anchor ? anchor.amount + raw.filter(t => isB(t) && t.date <= today && (known ? t.date >= anchor.date && !known.has(bk(t)) : t.date > anchor.date)).reduce((s, t) => s + t.amount, 0) : null;
   const events = [];
   // חיובי כרטיסי אשראי - לפי תאריך החיוב של כל עסקה
   const bills = {};
-  raw.filter(t => !isB(t) && t.chargeDate > today && t.chargeDate <= horizon).forEach(t => { const k = t.account + '|' + t.chargeDate; bills[k] = (bills[k] || 0) + t.amount; });
+  // עסקה בקליטה עוד בלי תאריך חיוב - משייכים לחיוב הקרוב של אותו כרטיס
+  const nextBill = {}; raw.filter(t => !isB(t) && t.chargeDate > today).forEach(t => { if (!nextBill[t.account] || t.chargeDate < nextBill[t.account]) nextBill[t.account] = t.chargeDate; });
+  raw.filter(t => !isB(t) && t.amount < 0).forEach(t => { const cd = t.chargeDate > today ? t.chargeDate : (t.status === 'pending' && !t.chargeDate ? nextBill[t.account] : null);
+    if (!cd || cd > horizon) return; const k = t.account + '|' + cd; bills[k] = (bills[k] || 0) + t.amount; });
   Object.entries(bills).forEach(([k, v]) => { const [acc, d] = k.split('|'); if (v < 0) events.push({date: d, amount: v, label: 'חיוב ' + accLabel(acc), kind: 'card'}); });
   // חיובים קבועים מהבנק (הלוואות, ביטוח, תקשורת...) שעוד לא ירדו.
   // לפי 45 הימים האחרונים (לא לפי מחזור), כדי שלא ייעלמו כשמשנים את תחילת המחזור
@@ -978,14 +1010,14 @@ function balanceCard(){
   return `<div class="card" style="${warn ? 'border:1px solid #FF6B7A66' : ''}">
     <h3>🏦 מצב העו"ש <a data-act="cfdetail">פירוט</a></h3>
     <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:10px">
-      <div><div style="font-size:12.5px;color:var(--muted)">יתרה משוערת עכשיו</div>
+      <div><div style="font-size:12.5px;color:var(--muted)">${liveBalance() ? 'יתרה עכשיו' : 'יתרה משוערת עכשיו'}</div>
         <div class="num" style="font-size:30px;font-weight:800;${cf.now < 0 ? 'color:var(--red)' : ''}">${sfmt(cf.now)}</div></div>
       <div style="text-align:left"><div style="font-size:12.5px;color:var(--muted)">בעוד 30 יום</div>
         <div class="num" style="font-size:20px;font-weight:700;color:${cf.end < 0 ? 'var(--red)' : 'var(--green)'}">${sfmt(cf.end)}</div></div>
     </div>
     ${warn ? `<div class="pill bad" style="margin-top:12px;white-space:normal">⚠️ צפוי מינוס של <span class="num">${fmt(cf.min.bal)}</span> ב-${dm(cf.min.date)}</div>`
       : cf.min.date !== todayStr() ? `<div style="font-size:12.5px;color:var(--muted);margin-top:10px">הנקודה הנמוכה: <b class="num" style="color:var(--text)">${fmt(cf.min.bal)}</b> ב-${dm(cf.min.date)}</div>` : ''}
-    <div style="font-size:11.5px;color:var(--dim);margin-top:8px">לפי יתרה שהזנת ב-${dm(state.balance.date)} · <a data-act="setbal" style="color:var(--accent2);cursor:pointer">עדכון יתרה</a></div>
+    <div style="font-size:11.5px;color:var(--dim);margin-top:8px">${liveBalance() ? `🔄 יתרה אמיתית מהבנק · ${agoTxt(liveBalance().at)}` : `לפי יתרה שהזנת ב-${dm(state.balance.date)} · <a data-act="setbal" style="color:var(--accent2);cursor:pointer">עדכון יתרה</a>`}</div>
   </div>`;
 }
 function sheetCashflow(){
@@ -3101,7 +3133,7 @@ function viewSetup(){
     try {
       const data = await fetchData(cfg);
       state.cfg = cfg; LS.set('cfg', cfg);
-      state.cache = {updated: data.updated, transactions: data.transactions}; LS.set('cache', state.cache);
+      state.cache = {updated: data.updated, transactions: data.transactions, accounts: data.accounts || []}; LS.set('cache', state.cache);
       processData(); state.month = monthKey(todayStr());
       document.body.style.paddingBottom = '';
       render(); toast(`מחובר! ${data.transactions.length} תנועות נטענו`);
