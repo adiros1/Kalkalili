@@ -14,6 +14,7 @@ const yes = async text => /^y/i.test(await q(text + ' (y/n): '));
 function line() { console.log('-'.repeat(60)); }
 
 async function main() {
+  if (process.argv.includes('--schedule')) return scheduleOnly();
   console.log('\n  KALKALILI SYNC - setup\n');
   console.log('  Your passwords are encrypted with Windows (DPAPI) and stored only on this computer,');
   console.log('  readable only by your Windows user. Nothing is sent anywhere except your own Google Sheet.\n');
@@ -54,6 +55,11 @@ async function main() {
   if (cfg.companies.includes('hapoalim')) spawnSync(node, [path.join(__dirname, 'sync.js'), '--login', 'hapoalim'], { stdio: 'inherit' });
   spawnSync(node, [path.join(__dirname, 'sync.js'), '--now'], { stdio: 'inherit' });
 
+  return scheduleOnly();
+}
+
+async function scheduleOnly() {
+  rl.close();
   const rl2 = readline.createInterface({ input: process.stdin, output: process.stdout });
   const q2 = t => new Promise(r => rl2.question(t, a => r(a.trim())));
   line();

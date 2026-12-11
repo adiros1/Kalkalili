@@ -149,4 +149,5 @@ async function main() {
   }
 }
 
-main().catch(e => { log('FATAL ' + e.message); freeLock(); process.exitCode = 1; });
+// יציאה מפורשת: שאריות של דפדפן/טיימרים מהספרייה לא ישאירו את התהליך תקוע
+main().catch(e => { log('FATAL ' + e.message); freeLock(); process.exitCode = 1; }).finally(() => setTimeout(() => process.exit(), 1500));
