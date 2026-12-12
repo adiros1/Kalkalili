@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.11-c';
+const APP_VERSION = '2026.12.12-a';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -296,6 +296,31 @@ function categorize(t){
 }
 
 // ---------- עיבוד נתונים ----------
+// כרטיס דיירקט: הבנק רושם "דירקט" מיד, אבל חברת האשראי מציגה את העסקה (עם שם העסק) רק אחרי יום-יומיים.
+// שורת "דירקט" בבנק מוסתרת רק כשהעסקה המקבילה כבר הגיעה מהכרטיס - אחרת היא נספרת כהוצאה, כדי שלא תיעלם בינתיים.
+function directUncovered(L){
+  const DX = /דירקט/, dir = L.filter(t => t.cardCharge && DX.test(t.description + ' ' + (t.memo || '')));
+  if (!dir.length) return;
+  const cents = a => Math.round(Math.abs(a) * 100);
+  const cards = L.filter(t => !t.isBank && t.amount < 0 && t.account !== 'cash');
+  // אילו כרטיסים הם כרטיסי הדיירקט: כאלה שיש להם לפחות התאמה מדויקת אחת לשורת דירקט
+  const isDir = {}; dir.forEach(d => cards.forEach(c => { if (cents(c.amount) === cents(d.amount) && c.date >= addDays(d.date, -5) && c.date <= addDays(d.date, 1)) isDir[c.account] = (isDir[c.account] || 0) + 1; }));
+  const pool = cards.filter(c => isDir[c.account]), used = new Set();
+  const win = (d, back) => pool.filter((c, i) => !used.has(i) && c.date >= addDays(d.date, -back) && c.date <= addDays(d.date, 1)).map(c => ({c, i: pool.indexOf(c)}));
+  dir.sort((a, b) => a.date.localeCompare(b.date)).forEach(d => {
+    const W = win(d, 5), one = W.find(x => cents(x.c.amount) === cents(d.amount));
+    if (one) { used.add(one.i); return; }
+    // "דירקט- מצטבר": כמה עסקאות קטנות שהבנק איחד - מחפשים צירוף של עד 4 עסקאות שמסתכם בדיוק
+    const W7 = win(d, 7), target = cents(d.amount);
+    const find = (start, left, pick) => { if (left === 0) return pick; if (pick.length === 4) return null;
+      for (let k = start; k < W7.length; k++) { const v = cents(W7[k].c.amount); if (v <= left) { const r = find(k + 1, left - v, pick.concat(W7[k])); if (r) return r; } } return null; };
+    const combo = W7.length ? find(0, target, []) : null;
+    if (combo) { combo.forEach(x => used.add(x.i)); return; }
+    d.cardCharge = false; d.directPending = true; // עוד לא הגיעה מהכרטיס - נספרת
+    if (!d.note) d.note = 'דיירקט · שם העסק יופיע כשהכרטיס יקלוט';
+  });
+}
+
 let TX = [];
 function processData(){
   const raw = state.cache?.transactions || [];
@@ -307,7 +332,9 @@ function processData(){
     const inst = (t.memo || '').match(/(\d+)\s*מתוך\s*(\d+)/);
     const cat = routedLoan && !state.overrides[txKey(t)] && !state.merchant[t.description] ? 'הלוואות' : categorize(t);
     return {...t, isBank, cardCharge, cat, note: state.notes[txKey(t)] || '', installment: inst ? `${inst[1]}/${inst[2]}` : null, live: t.status === 'pending' || undefined};
-  }).filter(t => !(state.hideCardCharges && t.cardCharge));
+  });
+  directUncovered(TX);
+  TX = TX.filter(t => !(state.hideCardCharges && t.cardCharge));
   // פיצול: תנועה אחת -> כמה קטגוריות (למשל משיכה: 5,300 שכירות + 700 חשמל)
   const extra = [];
   TX.forEach(t => {
