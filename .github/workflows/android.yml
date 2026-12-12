@@ -25,7 +25,11 @@ jobs:
         with:
           gradle-version: "8.9"
       - name: Build
-        run: gradle assembleRelease -PversionCode=${{ github.run_number }} --no-daemon
+        env:
+          KALK_KS_PASS: ${{ secrets.KALK_KS_PASS }}
+        run: |
+          if [ -z "$KALK_KS_PASS" ]; then echo "Missing secret KALK_KS_PASS"; exit 1; fi
+          gradle assembleRelease -PversionCode=${{ github.run_number }} --no-daemon
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk ../kalkalili-${{ github.run_number }}.apk
       - name: Publish release

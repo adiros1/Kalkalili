@@ -18,13 +18,15 @@ android {
         versionName = "1.$vc"
     }
 
-    // One fixed key, kept in the repo, so updates install over the old app without losing data
+    // Signing key: the encrypted keystore is in the repo, its password is ONLY in the GitHub secret KALK_KS_PASS
+    val ksPass = System.getenv("KALK_KS_PASS") ?: ""
     signingConfigs {
         create("fixed") {
-            storeFile = file("kalkalili.keystore")
-            storePassword = "kalkalili123"
+            storeFile = file("kalkalili-v2.p12")
+            storeType = "PKCS12"
+            storePassword = ksPass
             keyAlias = "kalkalili"
-            keyPassword = "kalkalili123"
+            keyPassword = ksPass
         }
     }
 
