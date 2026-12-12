@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.12-a';
+const APP_VERSION = '2026.12.12-b';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -2212,6 +2212,7 @@ function walletPull(){
   toast(add.length === 1 ? `💳 נקלט מהארנק: ${fmt(add[0].amount)} · ${add[0].desc}` : `💳 ${add.length} תשלומים נקלטו מהארנק`);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(walletPull, 300); });
+setInterval(() => { if (!document.hidden) walletPull(); }, 8000); // גם כשהאפליקציה פתוחה בזמן התשלום
 function kalkOpen(){
   let o = ''; try { o = window.KalkaliliNative?.pendingOpen ? KalkaliliNative.pendingOpen() : ''; } catch (e) {}
   if (!o) return;
