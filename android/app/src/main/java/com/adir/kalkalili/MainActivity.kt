@@ -93,6 +93,12 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun openSettings() = runOnUiThread {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
+        // Google Wallet payments, read from its notifications (only that app) – see WalletListener
+        @JavascriptInterface fun walletOn(): Boolean = WalletListener.enabled(this@MainActivity)
+        @JavascriptInterface fun walletTake(): String = WalletListener.take(this@MainActivity)
+        @JavascriptInterface fun walletOpen() = runOnUiThread {
+            try { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (e: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+        }
         @JavascriptInterface fun testNotify(placeJson: String) {
             try { Geo.notifyPlace(this@MainActivity, JSONObject(placeJson), true) } catch (e: Exception) {}
         }

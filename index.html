@@ -2071,7 +2071,10 @@ function pendingCard(){
   const P = TX.filter(t => t.pending), sum = P.reduce((s, t) => s - t.amount, 0);
   return `<div class="card" style="padding:12px 16px">
     ${P.length ? `<div style="font-weight:700;margin-bottom:4px">⏳ ממתינות לסנכרון · <span class="num">${fmt(sum)}</span></div>${P.map(txRow).join('')}` : ''}
-    <button class="btn ghost" data-act="addpending" style="margin:${P.length ? '8px' : '0'} 0 0">➕ קנייה שעוד לא נקלטה (דיירקט וכו')</button></div>`;
+    <button class="btn ghost" data-act="addpending" style="margin:${P.length ? '8px' : '0'} 0 0">➕ קנייה שעוד לא נקלטה (דיירקט וכו')</button>
+    ${NATIVE() && window.KalkaliliNative.walletOn && !KalkaliliNative.walletOn() && !LS.get('walletHide', false) ? `<div style="margin-top:10px;padding:10px 12px;border-radius:12px;background:rgba(124,92,255,.12);font-size:13px;line-height:1.6">
+      💳 <b>תשלומים מהארנק של גוגל - מיד באפליקציה</b><br><span style="color:var(--muted)">כלכלילי תקרא רק את ההתראות של הארנק (סכום ושם העסק), וכל תשלום בטלפון יופיע כאן באותה שנייה - בלי לחכות לסנכרון.</span>
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" data-act="walleton" style="flex:1;margin:0">הפעל</button><button class="btn ghost" data-act="wallethide" style="flex:none;margin:0;width:auto;padding:0 14px">לא עכשיו</button></div></div>` : ''}</div>`;
 }
 function askCard(){
   return `<div class="card" data-act="ask" style="cursor:pointer;display:flex;align-items:center;gap:10px;padding:14px 16px">
@@ -2162,6 +2165,26 @@ function pushPlan(){
   refundList().filter(r => !r.done && !r.hit).forEach(r => out.push({id: 'ref:' + r.key, at: addDays(r.date, 14), until: addDays(r.date, 60), open: 'home', title: `⏰ עדיין לא הגיע החזר מ${r.desc.slice(0, 20)}`, body: `${fmt(r.amt)} מחכים מאז ${dm(r.date)}. שווה להתקשר ולברר.`}));
   return out;
 }
+// 💳 Google Wallet: the phone app reads Wallet's payment notifications; each one becomes a "not yet synced" card purchase
+// (counted right away) that disappears by itself when the real charge arrives from the card company – same as a hand-typed one.
+function walletPull(){
+  if (!NATIVE() || !KalkaliliNative.walletTake) return;
+  let L = []; try { L = JSON.parse(KalkaliliNative.walletTake() || '[]'); } catch (e) { return; }
+  const seen = LS.get('walletSeen', []), add = [];
+  L.forEach(w => {
+    if (!w || !(+w.a > 0) || seen.includes(w.id)) return; seen.push(w.id);
+    const d = new Date(+w.t || Date.now()), date = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const desc = String(w.m || 'קנייה בארנק').slice(0, 60); let cat = 'אחר';
+    try { cat = categorize({description: desc, memo: '', amount: -w.a, date, account: 'pending', id: 'w_' + w.id}) || 'אחר'; } catch (e) {}
+    add.push({id: 'w' + String(w.id).replace(/\W/g, ''), type: 'expense', desc, amount: Math.round(+w.a * 100) / 100, date, method: 'card', cat, recurring: false, src: 'wallet', card: w.c || ''});
+  });
+  LS.set('walletSeen', seen.slice(-300));
+  if (!add.length) return;
+  add.forEach(x => { if (!state.manual.some(y => y.id === x.id)) state.manual.push(x); });
+  LS.set('manual', state.manual); processData(); render(); try { syncNative(true); } catch (e) {}
+  toast(add.length === 1 ? `💳 נקלט מהארנק: ${fmt(add[0].amount)} · ${add[0].desc}` : `💳 ${add.length} תשלומים נקלטו מהארנק`);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(walletPull, 300); });
 function kalkOpen(){
   let o = ''; try { o = window.KalkaliliNative?.pendingOpen ? KalkaliliNative.pendingOpen() : ''; } catch (e) {}
   if (!o) return;
@@ -3163,7 +3186,7 @@ function render(){
   const titles = {home: 'כלכלילי', tx: 'תנועות', budget: 'תקציב', debts: 'הוצאות', income: 'הכנסות', summary: 'סיכום', goals: 'יעדי חיסכון'};
   const upd = state.cache?.updated ? timeAgo(state.cache.updated) : '';
   const scrollY = window.scrollY;
-  setTimeout(() => { syncNative(); checkApkUpdate(); kalkOpen(); if (!state.extrasLoading) { state.extrasLoading = 1; loadExtras(); } }, 0);
+  setTimeout(() => { syncNative(); checkApkUpdate(); kalkOpen(); walletPull(); if (!state.extrasLoading) { state.extrasLoading = 1; loadExtras(); } }, 0);
   $('app').innerHTML = `
     <div class="top">
       <button class="iconbtn ${state.loading ? 'spin' : ''}" data-act="refresh"><span>↻</span></button>
@@ -3359,6 +3382,8 @@ document.addEventListener('click', e => {
   if (a === 'ask') { sheetAsk(); return; }
   if (a === 'upcoming') { sheetUpcoming(); return; }
   if (a === 'addpending') { sheetManual('expense', null, 'card'); return; }
+  if (a === 'walleton') { toast('ברשימה שתיפתח: הפעל את "כלכלילי" ואשר'); setTimeout(() => KalkaliliNative.walletOpen(), 700); return; }
+  if (a === 'wallethide') { LS.set('walletHide', true); render(); return; }
   if (a === 'askgo') { askRun(); return; }
   if (a === 'rate') { sheetRate(); return; }
   if (a === 'roastmode') { const d0 = roastData(), m = state.roastMode || (d0.hype ? 'hype' : 'roast'); state.roastMode = m === 'roast' ? 'hype' : 'roast'; render(); return; }
