@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.13-b';
+const APP_VERSION = '2026.12.13-c';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -306,6 +306,9 @@ function directUncovered(L){
   const cards = L.filter(t => !t.isBank && t.amount < 0 && t.account !== 'cash');
   // אילו כרטיסים הם כרטיסי הדיירקט: כאלה שיש להם לפחות התאמה מדויקת אחת לשורת דירקט
   const isDir = {}; dir.forEach(d => cards.forEach(c => { if (cents(c.amount) === cents(d.amount) && c.date >= addDays(d.date, -5) && c.date <= addDays(d.date, 1)) isDir[c.account] = (isDir[c.account] || 0) + 1; }));
+  // רק הכרטיס עם הכי הרבה התאמות (ולפחות 2) - התאמה מקרית בודדת בכרטיס רגיל לא הופכת אותו לדיירקט
+  const best = Object.entries(isDir).sort((a, b) => b[1] - a[1])[0];
+  Object.keys(isDir).forEach(k => { if (!best || k !== best[0] || best[1] < 2) delete isDir[k]; });
   DIRECT_ACCS = new Set(Object.keys(isDir)); // כרטיסי דיירקט: הכסף יורד מהבנק מיד, אין להם 'חיוב חודשי' עתידי
   const pool = cards.filter(c => isDir[c.account]), used = new Set();
   const win = (d, back) => pool.filter((c, i) => !used.has(i) && c.date >= addDays(d.date, -back) && c.date <= addDays(d.date, 1)).map(c => ({c, i: pool.indexOf(c)}));
