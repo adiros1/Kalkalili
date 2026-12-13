@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.13-g';
+const APP_VERSION = '2026.12.13-h';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1659,7 +1659,8 @@ const BUILTIN_PLACES = [
   ['b-sevenstars', 'קניון שבעת הכוכבים', 32.16506, 34.82394], ['b-outlet-hrz', 'עזריאלי אאוטלט הרצליה', 32.16655, 34.81029], ['b-gmall-ks', 'G קניון כפר סבא', 32.17198, 34.9281],
   ['b-renanim', 'קניון רננים', 32.19745, 34.8781], ['b-ofergrand', 'קניון עופר גרנד', 32.09324, 34.86591], ['b-ycenter', 'Y סנטר פתח תקווה', 32.08798, 34.86025],
   ['b-hagivah', 'קניון עופר הגבעה', 32.0772, 34.85466], ['b-hazahav', 'קניון הזהב', 31.9906, 34.77492], ['b-gcity', 'G City ראשון', 31.98489, 34.76936],
-].map(([id, name, lat, lng]) => ({id, name, lat, lng, r: 250, kind: 'mall'}));
+  ['b-plazmalab', 'פלזמה לאב', 32.07115, 34.77255, 100, 'store'],
+].map(([id, name, lat, lng, r = 250, kind = 'mall']) => ({id, name, lat, lng, r, kind}));
 const geoCfg = () => Object.assign({enabled: false, hidden: [], custom: [], sales: {}}, LS.get('geo', {}));
 const geoSave = g => { LS.set('geo', g); syncNative(true); };
 function geoPlaces(){
