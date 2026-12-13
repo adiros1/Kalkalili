@@ -1,4 +1,4 @@
-/** Kalkalili AI - a small Cloudflare Worker between the Kalkalili app and the Claude API (separate from the fitness app).
+/** Kalkalili AI (deploy 1) - a small Cloudflare Worker between the Kalkalili app and the Claude API (separate from the fitness app).
  * The API key lives here as a secret (never inside the app).
  * Secrets: ANTHROPIC_API_KEY, APP_KEY (optional - same value goes into the app). Vars: MODEL, DEALS_LIMIT. KV binding LIMITS (daily limit).
  */
