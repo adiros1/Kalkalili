@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.13-j';
+const APP_VERSION = '2026.12.13-k';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -3336,7 +3336,7 @@ async function shopSearch(id){
     const o = await r.json().catch(() => ({}));
     if (r.status === 401) { const k = prompt('השרת מבקש מפתח (ה-APP_KEY שהגדרת ב-GitHub):'); if (k) { LS.set('aiKey', k.trim()); return shopSearch(id); } return; }
     if (r.status === 404 || r.status === 405) { toast('שרת החיפוש עוד לא הופעל'); return; }
-    if (!r.ok) { toast(o.error || 'החיפוש נכשל'); return; }
+    if (!r.ok) { const msg = (o.error || 'החיפוש נכשל') + (o.detail ? ' — ' + o.detail : ''); toast(msg.slice(0, 140)); if (o.detail) setTimeout(() => alert(msg), 400); return; }
     const S2 = shopGet(), it2 = S2.items.find(x => x.id === id); if (!it2) return;
     it2.res = {assumption: o.assumption, market: o.market, offers: o.offers || [], advice: o.advice, at: o.at || new Date().toISOString()};
     shopSave(S2); render(); sheetShopRes(id);
