@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.12-b';
+const APP_VERSION = '2026.12.13-a';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -733,7 +733,9 @@ function depositCard(){
   // קופת המזומן עד ה-15
   const cb = cashBox();
   const cashIn = occ.filter(o => o.type === 'income' && o.date > today && o.date <= d15).reduce((s, o) => s + o.amount, 0);
-  const cashOut = occ.filter(o => o.type === 'expense' && o.date > today && o.date <= d15).reduce((s, o) => s + o.amount, 0);
+  // הוצאות מזומן שהמזומן הזה צריך לממן: עד ההכנסה הבאה במזומן אחרי ה-15 (למשל שכירות של המחזור הבא), לא רק עד ה-15
+  const nextCashIn = occ.filter(o => o.type === 'income' && o.date > d15).map(o => o.date).sort()[0] || addDays(d15, 31);
+  const cashOut = occ.filter(o => o.type === 'expense' && o.date > today && o.date < nextCashIn).reduce((s, o) => s + o.amount, 0);
   const cashAfter = cb.bal + cashIn - cashOut;
   // סכומים מדויקים לשקל
   const needZero = Math.max(0, Math.ceil(-min.bal));
@@ -762,8 +764,12 @@ function depositCard(){
       if (later) {
         let bb = cf.now + a, laterBy = null;
         for (const e of cf.events) { bb += e.amount; if (e.date > d15 && bb < -lim) { laterBy = e.date; break; } }
-        rec += card(`📅 בהמשך, לא דחוף: עוד <span class="num">${fmt(b)}</span>${laterBy ? ` עד ${dayLabel(addDays(laterBy, -1))}` : ''}`,
-          `זה בשביל החיובים של המחזור הבא (עד ${dm(minAll.date)}). עד ה-15 אין צורך - אפשר להפקיד את זה מהמזומן שנכנס, מתי שנוח לפני התאריך.${b < later ? ` <b style="color:var(--red)">חסרים ${fmt(later - b)} גם אחרי זה.</b>` : ''}`,
+        const short = later - b;
+        rec += short <= 0 ? card(`📅 בהמשך, לא דחוף: עוד <span class="num">${fmt(b)}</span>${laterBy ? ` עד ${dayLabel(addDays(laterBy, -1))}` : ''}`,
+          `החיובים של המחזור הבא (עד ${dm(minAll.date)}) יורידו את העו"ש מתחת למסגרת. יש לך מספיק מזומן פנוי (אחרי השכירות) - אפשר להפקיד מתי שנוח לפני התאריך.`,
+          b, false, minAll.bal + a + b, cashAfter - a - b)
+        : card(`📅 שים לב: חריגה צפויה${laterBy ? ` ב-${dm(laterBy)}` : ''} - <span class="num">${fmt(later)}</span> מעל המסגרת`,
+          `זה לא להפקדה עכשיו. החיובים של המחזור הבא (עד ${dm(minAll.date)}) יורידו את העו"ש עוד ${fmt(later)} מתחת למסגרת, ${b > 0 ? `והמזומן הפנוי אחרי השכירות מכסה רק ${fmt(b)}` : 'ואין מזומן פנוי אחרי השכירות לכסות את זה'}. כדי לא לחרוג: לצמצם הוצאות בכרטיס במחזור הבא, או לבקש מהבנק הגדלת מסגרת זמנית.`,
           b, false, minAll.bal + a + b, cashAfter - a - b);
       }
     }
