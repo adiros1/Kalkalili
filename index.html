@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.13-d';
+const APP_VERSION = '2026.12.13-e';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -717,6 +717,9 @@ function cashflow(){
   // הכנסות/הוצאות ידניות שאמורות לעבור דרך הבנק (למשל ביטוח לאומי)
   manualOccurrences().filter(o => o.method === 'bank' && o.date <= horizon && o.date >= addDays(today, -20) && !bankMatched(o)).forEach(o =>
     events.push({date: o.date > today ? o.date : addDays(today, 1), amount: o.type === 'income' ? o.amount : -o.amount, label: o.desc, kind: o.type === 'income' ? 'income' : 'fixed'}));
+  // הפקדת מזומן מתוכננת לבנק (הוצאה ידנית במזומן בשם "הפקדה...") - נכנסת לעו"ש בתאריך שלה
+  manualOccurrences().filter(o => o.method === 'cash' && o.type === 'expense' && /הפקד/.test(o.desc) && o.date >= today && o.date <= horizon).forEach(o =>
+    events.push({date: o.date, amount: o.amount, label: o.desc, kind: 'income'}));
   events.sort((a, b) => a.date.localeCompare(b.date) || b.amount - a.amount);
   let bal = now ?? 0, min = {bal: bal, date: today};
   events.forEach(e => { bal += e.amount; e.bal = bal; if (bal < min.bal) min = {bal, date: e.date}; });
@@ -765,8 +768,17 @@ function depositCard(){
     if (needLimit) {
       // מפרידים: מה שחייב להיכנס עד ה-15 (המחזור הזה), ומה שנדרש רק לחיובים של המחזור הבא
       const needNow = Math.min(needLimit, Math.max(0, Math.ceil(-min.bal - lim)));
-      const a = Math.min(needNow, canGive), later = needLimit - needNow, b = Math.min(later, canGive - a);
-      if (needNow) rec += card(`⚠️ חובה עכשיו: להפקיד <span class="num">${fmt(a)}</span> ${by(firstBelow(-lim))}`,
+      const plan = occ.filter(o => o.type === 'expense' && /הפקד/.test(o.desc) && o.date >= today && o.date < nextCashIn), planSum = plan.reduce((x, o) => x + o.amount, 0);
+      // הפקדה מתוכננת כבר נכללת בתחזית (minAll) - לכן מה שנשאר להפקיד עכשיו הוא רק מה שהיא לא מכסה
+      const nowLeft = Math.max(0, needNow - planSum);
+      const a = Math.min(nowLeft, canGive), later = needLimit - nowLeft, b = Math.min(later, canGive - a);
+      if (needNow && planSum) {
+        const pd = plan.map(o => o.date).sort()[0], fb = firstBelow(-lim), gapDays = fb && pd > fb ? Math.round((new Date(pd) - new Date(fb)) / 864e5) : 0;
+        rec += card(`✅ הפקדה מתוכננת: <span class="num">${fmt(planSum)}</span> ב-${dm(pd)}`,
+          (planSum >= needNow ? `מכסה את החריגה של ה-15 (${fmt(needNow)}).` : `<b style="color:var(--red)">חסרים עוד ${fmt(needNow - planSum)} כדי לא לחרוג.</b>`)
+          + (gapDays ? ` שים לב: החיוב של ${dm(fb)} יוריד אותך מעל המסגרת ל-${gapDays === 1 ? 'יום אחד' : gapDays + ' ימים'} עד ההפקדה. אם אפשר - להפקיד כבר ${by(fb)}.` : ''),
+          0, planSum < needNow, min.bal + planSum, cashAfter);
+      } else if (needNow) rec += card(`⚠️ חובה עכשיו: להפקיד <span class="num">${fmt(a)}</span> ${by(firstBelow(-lim))}`,
         a >= needNow ? `בלי זה החשבון יחרוג מהמסגרת (${fmt(lim)}) ב-${fmt(needNow)} עוד לפני ה-15 - ואז חיובים עלולים לחזור, והריבית על החריגה גבוהה יותר.` : `<b style="color:var(--red)">המזומן לא מספיק - גם אחרי ההפקדה תהיה חריגה של ${fmt(needNow - a)}.</b> כדאי לדבר עם הבנק על הגדלת מסגרת זמנית.`, a, true);
       if (later) {
         let bb = cf.now + a, laterBy = null;
