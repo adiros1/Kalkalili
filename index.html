@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.13-f';
+const APP_VERSION = '2026.12.13-g';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -2447,33 +2447,37 @@ function interestCard(){
 // שומר המנויים: התייקרות, חיוב כפול, וכמה זה בשנה
 function subsCard(){
   const today = todayStr(), list = TX.filter(t => t.amount < 0 && ['מנויים', 'תקשורת'].includes(t.cat) && t.date > addDays(today, -100));
-  const g = {}; list.forEach(t => { const k = t.description.trim(); (g[k] = g[k] || []).push(t); });
-  const subs = Object.entries(g).map(([name, ts]) => { ts.sort((a, b) => a.date.localeCompare(b.date)); const last = ts[ts.length - 1], prev = ts[ts.length - 2];
-    const dup = ts.filter(t => monthKey(t.date) === monthKey(last.date)).length > 1;
+  const g = {}; list.forEach(t => { const k = subKey(t.description); (g[k] = g[k] || []).push(t); });
+  const subs = Object.entries(g).map(([key, ts]) => { ts.sort((a, b) => a.date.localeCompare(b.date)); const last = ts[ts.length - 1], prev = ts[ts.length - 2], name = last.description.trim();
+    // חיוב כפול = שני חיובים בהפרש של פחות מ-20 יום (לא "באותו מחזור" - מחזור 16-15 תופס בטעות שני חודשים קלנדריים)
+    const dup = !!prev && (new Date(last.date) - new Date(prev.date)) / 864e5 < 20;
     const up = prev && -last.amount > -prev.amount * 1.03 && -last.amount - -prev.amount >= 2 ? {from: -prev.amount, to: -last.amount} : null;
-    const dupDates = dup ? ts.filter(t => monthKey(t.date) === monthKey(last.date)).map(t => dm(t.date)) : [];
-    return {name, cat: last.cat, amt: -last.amount, up, dup, dupDates}; }).sort((a, b) => b.amt - a.amt);
+    const dupDates = dup ? [dm(prev.date), dm(last.date)] : [];
+    return {key, name, cat: last.cat, amt: -last.amount, up, dup, dupDates}; }).sort((a, b) => b.amt - a.amt);
   if (!subs.length) return '';
   const total = subs.reduce((s, x) => s + x.amt, 0), flags = subs.filter(x => x.up || x.dup);
   return `<div class="card"><h3>🛡️ שומר המנויים <span class="num" style="color:var(--text)">${fmt(total)}/חודש</span></h3>
     <div style="font-size:12.5px;color:var(--muted);margin:-4px 0 8px">= ${fmt(total * 12)} בשנה${flags.length ? ` · <b style="color:var(--amber)">${flags.length} לבדיקה</b>` : ''}</div>
-    ${subs.map(x => `<div class="kv" data-sub="${esc(x.name)}" style="cursor:pointer"><span>${CATS[x.cat]?.e || ''} ${esc(x.name)}${x.up ? `<div style="font-size:12px;color:var(--amber)">⬆️ התייקר מ-${fmt(x.up.from)} ל-${fmt(x.up.to)}</div>` : ''}${x.dup ? `<div style="font-size:12px;color:var(--red)">⚠️ חויב פעמיים החודש: ${x.dupDates.join(', ')}</div>` : ''}</span><b class="num">${fmt(x.amt)} ‹</b></div>`).join('')}
+    ${subs.map(x => `<div class="kv" data-sub="${esc(x.key)}" style="cursor:pointer"><span>${CATS[x.cat]?.e || ''} ${esc(x.name)}${x.up ? `<div style="font-size:12px;color:var(--amber)">⬆️ התייקר מ-${fmt(x.up.from)} ל-${fmt(x.up.to)}</div>` : ''}${x.dup ? `<div style="font-size:12px;color:var(--red)">⚠️ חויב פעמיים בהפרש קצר: ${x.dupDates.join(', ')}</div>` : ''}</span><b class="num">${fmt(x.amt)} ‹</b></div>`).join('')}
     <div style="font-size:12px;color:var(--dim);margin-top:6px">לחץ על מנוי לכל החיובים שלו</div>
     <div style="font-size:12px;color:var(--dim);margin-top:8px">💡 מנוי שלא השתמשת בו החודש? כל ביטול = ×12 בשנה.</div></div>`;
 }
-function sheetSub(name){
-  const ts = TX.filter(t => t.amount < 0 && t.description.trim() === name).sort((a, b) => b.date.localeCompare(a.date));
+// אותו מנוי בשמות קצת שונים בין כרטיסים ("GOOGLE GOOGLE ONE 18" / "Google GOOGLE*ONE 18M") = מנוי אחד
+const subKey = d => String(d).toUpperCase().replace(/GOOGLE|PAYPAL|\bAPPLE\.COM\b/g, ' ').replace(/[^A-Zא-ת]+/g, ' ').split(' ').filter(w => w.length > 1).join(' ') || String(d).trim();
+function sheetSub(key){
+  const ts = TX.filter(t => t.amount < 0 && subKey(t.description) === key).sort((a, b) => b.date.localeCompare(a.date));
   if (!ts.length) return;
-  const last = ts[0], byM = {}; ts.forEach(t => { const m = monthKey(t.date); byM[m] = (byM[m] || 0) - t.amount; });
+  const last = ts[0], name = last.description.trim(), byM = {}; ts.forEach(t => { const m = t.date.slice(0, 7); byM[m] = (byM[m] || 0) - t.amount; });
   const months = Object.keys(byM).sort(), avg = months.reduce((s, m) => s + byM[m], 0) / months.length;
-  const dupMonths = months.filter(m => ts.filter(t => monthKey(t.date) === m).length > 1);
+  const close = ts.filter((t, i) => ts[i + 1] && (new Date(t.date) - new Date(ts[i + 1].date)) / 864e5 < 20);
+  const dupMonths = close.map(t => t.date.slice(0, 7));
   const accs = [...new Set(ts.map(t => accLabel(t.account)))];
   openSheet(`<h3 style="margin:0 0 4px">${CATS[last.cat]?.e || ''} ${esc(name)}</h3>
     <div class="muted" style="font-size:13px">${accs.join(' · ')}</div>
     <div style="display:flex;gap:10px;margin:12px 0">
       <div class="stat" style="flex:1"><div class="muted">חיוב אחרון</div><b class="num">${fmt(-last.amount)}</b><div class="muted" style="font-size:12px">${dayLabel(last.date)}</div></div>
       <div class="stat" style="flex:1"><div class="muted">ממוצע לחודש</div><b class="num">${fmt(avg)}</b><div class="muted" style="font-size:12px">= ${fmt(avg * 12)} בשנה</div></div></div>
-    ${dupMonths.length ? `<div class="pill bad" style="white-space:normal;margin-bottom:10px">⚠️ יותר מחיוב אחד בחודש: ${dupMonths.map(m => ts.filter(t => monthKey(t.date) === m).map(t => dm(t.date) + ' ' + fmt(-t.amount)).join(' + ')).join(' · ')}. אם זה לא שני מנויים שונים - כדאי לבדוק מול החברה.</div>` : ''}
+    ${close.length ? `<div class="pill bad" style="white-space:normal;margin-bottom:10px">⚠️ שני חיובים בהפרש של פחות מ-20 יום: ${close.map(t => { const n = ts[ts.indexOf(t) + 1]; return `${dm(n.date)} ${fmt(-n.amount)} + ${dm(t.date)} ${fmt(-t.amount)}`; }).join(' · ')}. אם זה לא שני מנויים שונים - כדאי לבדוק מול החברה.</div>` : ''}
     <div style="font-weight:700;margin:6px 0">כל החיובים</div>
     ${ts.map(t => `<div class="kv"><span>${dayLabel(t.date)}<div class="muted" style="font-size:12px">${esc(accLabel(t.account))}${t.memo ? ' · ' + esc(t.memo) : ''}</div></span><b class="num">${fmt(-t.amount)}</b></div>`).join('')}`);
 }
