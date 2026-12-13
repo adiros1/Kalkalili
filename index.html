@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.13-a';
+const APP_VERSION = '2026.12.13-b';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -298,6 +298,7 @@ function categorize(t){
 // ---------- עיבוד נתונים ----------
 // כרטיס דיירקט: הבנק רושם "דירקט" מיד, אבל חברת האשראי מציגה את העסקה (עם שם העסק) רק אחרי יום-יומיים.
 // שורת "דירקט" בבנק מוסתרת רק כשהעסקה המקבילה כבר הגיעה מהכרטיס - אחרת היא נספרת כהוצאה, כדי שלא תיעלם בינתיים.
+let DIRECT_ACCS = new Set();
 function directUncovered(L){
   const DX = /דירקט/, dir = L.filter(t => t.cardCharge && DX.test(t.description + ' ' + (t.memo || '')));
   if (!dir.length) return;
@@ -305,6 +306,7 @@ function directUncovered(L){
   const cards = L.filter(t => !t.isBank && t.amount < 0 && t.account !== 'cash');
   // אילו כרטיסים הם כרטיסי הדיירקט: כאלה שיש להם לפחות התאמה מדויקת אחת לשורת דירקט
   const isDir = {}; dir.forEach(d => cards.forEach(c => { if (cents(c.amount) === cents(d.amount) && c.date >= addDays(d.date, -5) && c.date <= addDays(d.date, 1)) isDir[c.account] = (isDir[c.account] || 0) + 1; }));
+  DIRECT_ACCS = new Set(Object.keys(isDir)); // כרטיסי דיירקט: הכסף יורד מהבנק מיד, אין להם 'חיוב חודשי' עתידי
   const pool = cards.filter(c => isDir[c.account]), used = new Set();
   const win = (d, back) => pool.filter((c, i) => !used.has(i) && c.date >= addDays(d.date, -back) && c.date <= addDays(d.date, 1)).map(c => ({c, i: pool.indexOf(c)}));
   dir.sort((a, b) => a.date.localeCompare(b.date)).forEach(d => {
@@ -681,7 +683,7 @@ function cashflow(){
   const bills = {};
   // עסקה בקליטה עוד בלי תאריך חיוב - משייכים לחיוב הקרוב של אותו כרטיס
   const nextBill = {}; raw.filter(t => !isB(t) && t.chargeDate > today).forEach(t => { if (!nextBill[t.account] || t.chargeDate < nextBill[t.account]) nextBill[t.account] = t.chargeDate; });
-  raw.filter(t => !isB(t) && t.amount < 0).forEach(t => { const cd = t.chargeDate > today ? t.chargeDate : (t.status === 'pending' && !t.chargeDate ? nextBill[t.account] : null);
+  raw.filter(t => !isB(t) && t.amount < 0 && !DIRECT_ACCS.has(t.account)).forEach(t => { const cd = t.chargeDate > today ? t.chargeDate : (t.status === 'pending' && !t.chargeDate ? nextBill[t.account] : null);
     if (!cd || cd > horizon) return; const k = t.account + '|' + cd; bills[k] = (bills[k] || 0) + t.amount; });
   Object.entries(bills).forEach(([k, v]) => { const [acc, d] = k.split('|'); if (v < 0) events.push({date: d, amount: v, label: 'חיוב ' + accLabel(acc), kind: 'card'}); });
   // חיובים קבועים מהבנק (הלוואות, ביטוח, תקשורת...) שעוד לא ירדו.
@@ -1294,7 +1296,7 @@ function fixedCycleItems(catsList, mk){
   const inCycle = day => { for (let d = a; d <= b; d = addDays(d, 1)) if (+d.slice(8, 10) === day) return d; return addDays(b, 0); };
   // בכרטיס אשראי קובע תאריך החיוב (למשל הלוואה בכרטיס שנלקחה ב-6/12 ויורדת רק ב-10/1)
   const items = {}, all = TX.filter(t => catsList.includes(t.cat) && t.amount < 0)
-    .map(t => (!t.isBank && !t.manual && t.chargeDate && t.chargeDate !== t.date) ? {...t, date: t.chargeDate} : t);
+    .map(t => (!t.isBank && !t.manual && t.chargeDate && t.chargeDate !== t.date && !DIRECT_ACCS.has(t.account)) ? {...t, date: t.chargeDate} : t);
   // 1. בסיס: החיובים הקבועים של 45 הימים האחרונים (לא תלוי בתחילת המחזור)
   // לא חוזים קדימה: משיכות מזומן (גם אם סימנת אותן כשכירות) - הן חד-פעמיות,
   // וקטגוריה שיש לה כבר הוצאה ידנית קבועה (למשל שכירות 5,300) - כדי לא לספור פעמיים
