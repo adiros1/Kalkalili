@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.13-e';
+const APP_VERSION = '2026.12.13-f';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -2451,13 +2451,31 @@ function subsCard(){
   const subs = Object.entries(g).map(([name, ts]) => { ts.sort((a, b) => a.date.localeCompare(b.date)); const last = ts[ts.length - 1], prev = ts[ts.length - 2];
     const dup = ts.filter(t => monthKey(t.date) === monthKey(last.date)).length > 1;
     const up = prev && -last.amount > -prev.amount * 1.03 && -last.amount - -prev.amount >= 2 ? {from: -prev.amount, to: -last.amount} : null;
-    return {name, cat: last.cat, amt: -last.amount, up, dup}; }).sort((a, b) => b.amt - a.amt);
+    const dupDates = dup ? ts.filter(t => monthKey(t.date) === monthKey(last.date)).map(t => dm(t.date)) : [];
+    return {name, cat: last.cat, amt: -last.amount, up, dup, dupDates}; }).sort((a, b) => b.amt - a.amt);
   if (!subs.length) return '';
   const total = subs.reduce((s, x) => s + x.amt, 0), flags = subs.filter(x => x.up || x.dup);
   return `<div class="card"><h3>🛡️ שומר המנויים <span class="num" style="color:var(--text)">${fmt(total)}/חודש</span></h3>
     <div style="font-size:12.5px;color:var(--muted);margin:-4px 0 8px">= ${fmt(total * 12)} בשנה${flags.length ? ` · <b style="color:var(--amber)">${flags.length} לבדיקה</b>` : ''}</div>
-    ${subs.map(x => `<div class="kv"><span>${CATS[x.cat]?.e || ''} ${esc(x.name)}${x.up ? `<div style="font-size:12px;color:var(--amber)">⬆️ התייקר מ-${fmt(x.up.from)} ל-${fmt(x.up.to)}</div>` : ''}${x.dup ? `<div style="font-size:12px;color:var(--red)">⚠️ חויב יותר מפעם אחת בחודש</div>` : ''}</span><b class="num">${fmt(x.amt)}</b></div>`).join('')}
+    ${subs.map(x => `<div class="kv" data-sub="${esc(x.name)}" style="cursor:pointer"><span>${CATS[x.cat]?.e || ''} ${esc(x.name)}${x.up ? `<div style="font-size:12px;color:var(--amber)">⬆️ התייקר מ-${fmt(x.up.from)} ל-${fmt(x.up.to)}</div>` : ''}${x.dup ? `<div style="font-size:12px;color:var(--red)">⚠️ חויב פעמיים החודש: ${x.dupDates.join(', ')}</div>` : ''}</span><b class="num">${fmt(x.amt)} ‹</b></div>`).join('')}
+    <div style="font-size:12px;color:var(--dim);margin-top:6px">לחץ על מנוי לכל החיובים שלו</div>
     <div style="font-size:12px;color:var(--dim);margin-top:8px">💡 מנוי שלא השתמשת בו החודש? כל ביטול = ×12 בשנה.</div></div>`;
+}
+function sheetSub(name){
+  const ts = TX.filter(t => t.amount < 0 && t.description.trim() === name).sort((a, b) => b.date.localeCompare(a.date));
+  if (!ts.length) return;
+  const last = ts[0], byM = {}; ts.forEach(t => { const m = monthKey(t.date); byM[m] = (byM[m] || 0) - t.amount; });
+  const months = Object.keys(byM).sort(), avg = months.reduce((s, m) => s + byM[m], 0) / months.length;
+  const dupMonths = months.filter(m => ts.filter(t => monthKey(t.date) === m).length > 1);
+  const accs = [...new Set(ts.map(t => accLabel(t.account)))];
+  openSheet(`<h3 style="margin:0 0 4px">${CATS[last.cat]?.e || ''} ${esc(name)}</h3>
+    <div class="muted" style="font-size:13px">${accs.join(' · ')}</div>
+    <div style="display:flex;gap:10px;margin:12px 0">
+      <div class="stat" style="flex:1"><div class="muted">חיוב אחרון</div><b class="num">${fmt(-last.amount)}</b><div class="muted" style="font-size:12px">${dayLabel(last.date)}</div></div>
+      <div class="stat" style="flex:1"><div class="muted">ממוצע לחודש</div><b class="num">${fmt(avg)}</b><div class="muted" style="font-size:12px">= ${fmt(avg * 12)} בשנה</div></div></div>
+    ${dupMonths.length ? `<div class="pill bad" style="white-space:normal;margin-bottom:10px">⚠️ יותר מחיוב אחד בחודש: ${dupMonths.map(m => ts.filter(t => monthKey(t.date) === m).map(t => dm(t.date) + ' ' + fmt(-t.amount)).join(' + ')).join(' · ')}. אם זה לא שני מנויים שונים - כדאי לבדוק מול החברה.</div>` : ''}
+    <div style="font-weight:700;margin:6px 0">כל החיובים</div>
+    ${ts.map(t => `<div class="kv"><span>${dayLabel(t.date)}<div class="muted" style="font-size:12px">${esc(accLabel(t.account))}${t.memo ? ' · ' + esc(t.memo) : ''}</div></span><b class="num">${fmt(-t.amount)}</b></div>`).join('')}`);
 }
 // איפה הסופר "זול" לך - לפי הקניות שלך
 const CHAINS = [['רמי לוי', /רמי לוי/], ['אושר עד', /אושר עד/], ['ויקטורי', /ויקטורי/], ['יוחננוף', /יוחננוף/], ['שופרסל', /שופרסל|shufersal/i], ['קרפור', /קרפור|carrefour|יינות ביתן/i], ['AM:PM', /am:?pm|אם פם/i], ['טיב טעם', /טיב טעם/], ['חצי חינם', /חצי חינם/], ['מגה/סיטי', /מגה|city|סיטי/i]];
@@ -3277,9 +3295,10 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-sub],[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
+  if (d.sub) { sheetSub(d.sub); return; }
   if (d.tog) { const x = $(d.tog); if (x) x.style.display = x.style.display === 'none' ? 'block' : 'none'; return; }
   if (d.hs) { ({inc: sheetHeroInc, bal: sheetHeroBal, tx: sheetHeroTx})[d.hs](state.month); return; }
   if (d.hsgo) { closeSheet(); state.tab = d.hsgo; render(); return; }
