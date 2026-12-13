@@ -44,7 +44,17 @@ function findBrowser() {
   return cands.find(p => p && fs.existsSync(p));
 }
 
+// דפדפן שנשאר פתוח מריצה קודמת (נתקעה / נסגרה באמצע) נועל את הפרופיל - סוגרים אותו לפני שמתחילים
+function killStale(dir) {
+  try {
+    const ps = `Get-CimInstance Win32_Process -Filter "name='msedge.exe' or name='chrome.exe'" | Where-Object { $_.CommandLine -like '*${dir.replace(/'/g, "''")}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
+    require('child_process').execFileSync('powershell', ['-NoProfile', '-Command', ps], { stdio: 'ignore', timeout: 20000 });
+  } catch (e) {}
+  for (const f of ['SingletonLock', 'SingletonCookie', 'SingletonSocket', 'lockfile']) { try { fs.unlinkSync(path.join(dir, f)); } catch (e) {} }
+}
+
 async function scrapeOne(companyId, creds, visible) {
+  killStale(path.join(PROFILES, companyId));
   const startDate = new Date(Date.now() - DAYS_BACK * 864e5);
   // פרופיל דפדפן קבוע לכל חברה: הבנק "זוכר" את המחשב, ולא מבקש קוד SMS בכל פעם
   const exe = findBrowser();

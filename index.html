@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.13-h';
+const APP_VERSION = '2026.12.13-i';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -494,6 +494,8 @@ function syncErrText(co, err){
   if (/INVALID_PASSWORD/.test(err)) return 'הסיסמה לא התקבלה - הרץ במחשב את setup.bat ועדכן אותה.';
   if (/CHANGE_PASSWORD/.test(err)) return 'האתר מבקש להחליף סיסמה - החלף באתר, ואז עדכן ב-setup.bat.';
   if (/ACCOUNT_BLOCKED/.test(err)) return 'החשבון נחסם באתר - צריך לשחרר מול החברה.';
+  if (/already running|CRASH/.test(err)) return 'דפדפן מסנכרון קודם נשאר פתוח ותקוע. גרסה חדשה של הכלי סוגרת אותו לבד; עד שתעדכן - הפעלה מחדש של המחשב פותרת.';
+  if (/failed to fetch/i.test(err)) return 'תקלה זמנית אצל חברת האשראי - ינסה שוב בסנכרון הבא.';
   if (co === 'hapoalim') return 'כנראה הבנק ביקש קוד SMS. לחיצה כפולה על login.bat במחשב, והקלדת הקוד בחלון.';
   return 'הסנכרון נכשל. אם זה חוזר - שלח צילום של הלוג (sync.log).';
 }
