@@ -1,0 +1,7 @@
+name = "kalkalili-ai"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+
+[vars]
+MODEL = "claude-sonnet-5-5"
+DEALS_LIMIT = "15"

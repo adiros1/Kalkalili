@@ -3258,7 +3258,7 @@ function viewSetup(){
 // ---------- רינדור ראשי ----------
 
 // ---------- צרכנות חכמה: רשימת קניות חד-פעמיות + חיפוש מבצעים ----------
-const DEALS_URL = 'https://habibody-coach.adirbaum1.workers.dev/deals';
+const DEALS_URL = 'https://kalkalili-ai.adirbaum1.workers.dev/deals';
 const shopGet = () => Object.assign({items: [], bought: []}, LS.get('shop', {}));
 const shopSave = x => LS.set('shop', x);
 const devId = () => { let v = LS.get('devId', ''); if (!v) { v = 'k' + Math.random().toString(36).slice(2, 12); LS.set('devId', v); } return v; };
@@ -3334,7 +3334,7 @@ async function shopSearch(id){
     const r = await fetch(DEALS_URL, {method: 'POST', headers: {'Content-Type': 'application/json', ...(key ? {'X-App-Key': key} : {})},
       body: JSON.stringify({id: devId(), item: it.name, details: it.details, target: it.target})});
     const o = await r.json().catch(() => ({}));
-    if (r.status === 401) { const k = prompt('השרת מבקש מפתח (אותו מפתח של המאמן באפליקציית הכושר):'); if (k) { LS.set('aiKey', k.trim()); return shopSearch(id); } return; }
+    if (r.status === 401) { const k = prompt('השרת מבקש מפתח (ה-APP_KEY שהגדרת ב-GitHub):'); if (k) { LS.set('aiKey', k.trim()); return shopSearch(id); } return; }
     if (r.status === 404 || r.status === 405) { toast('שרת החיפוש עוד לא הופעל'); return; }
     if (!r.ok) { toast(o.error || 'החיפוש נכשל'); return; }
     const S2 = shopGet(), it2 = S2.items.find(x => x.id === id); if (!it2) return;

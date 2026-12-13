@@ -1,0 +1,45 @@
+# deploys the Kalkalili AI worker to Cloudflare; runs when the worker changes, or by hand (Actions → Deploy AI → Run workflow)
+name: Deploy AI
+on:
+  push:
+    paths: ["ai-worker/**", ".github/workflows/ai.yml"]
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check secrets
+        id: chk
+        run: |
+          ok=true; for s in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do [ -n "${!s}" ] || { echo "::notice::secret $s not set yet – skipping deploy"; ok=false; }; done
+          echo "ok=$ok" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        if: steps.chk.outputs.ok == 'true'
+        with: { node-version: "20" }
+      - name: KV for the daily limit (created once)
+        if: steps.chk.outputs.ok == 'true'
+        working-directory: ai-worker
+        run: |
+          npm i -g wrangler@3 >/dev/null 2>&1
+          ID=$(wrangler kv namespace list 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s);const n=a.find(x=>x.title.endsWith("KALKALILI_AI_LIMITS"));console.log(n?n.id:"")}catch(e){console.log("")}})')
+          if [ -z "$ID" ]; then ID=$(wrangler kv namespace create KALKALILI_AI_LIMITS 2>&1 | grep -oE '[0-9a-f]{32}' | head -1); fi
+          [ -n "$ID" ] && printf '\n[[kv_namespaces]]\nbinding = "LIMITS"\nid = "%s"\n' "$ID" >> wrangler.toml
+          cat wrangler.toml
+      - name: Deploy
+        if: steps.chk.outputs.ok == 'true'
+        working-directory: ai-worker
+        run: wrangler deploy 2>&1 | tee deploy.log; grep -q "workers.dev\|Deployed" deploy.log
+      - name: Secrets → worker
+        if: steps.chk.outputs.ok == 'true'
+        working-directory: ai-worker
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          APP_KEY: ${{ secrets.APP_KEY }}
+        run: |
+          [ -n "$ANTHROPIC_API_KEY" ] && printf '%s' "$ANTHROPIC_API_KEY" | wrangler secret put ANTHROPIC_API_KEY
+          [ -n "$APP_KEY" ] && printf '%s' "$APP_KEY" | wrangler secret put APP_KEY
+          echo "::notice::AI URL: $(grep -oE 'https://[a-z0-9.-]+workers\.dev' deploy.log | head -1)"
