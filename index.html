@@ -59,6 +59,7 @@ input{font-family:inherit}
 .pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:5px 10px;border-radius:99px;background:rgba(255,255,255,.06)}
 .pill.good{color:var(--green);background:rgba(52,211,153,.12)}
 .pill.bad{color:var(--red);background:rgba(255,107,122,.12)}
+.pill.warn{color:var(--amber);background:rgba(251,191,36,.12)}
 .stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:16px}
 .stat{background:rgba(255,255,255,.04);border-radius:14px;padding:10px}
 .stat .k{font-size:11.5px}
@@ -115,7 +116,7 @@ input{font-family:inherit}
 
 /* nav */
 nav{position:fixed;bottom:0;left:0;right:0;z-index:30;background:rgba(14,19,29,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);display:flex;padding:8px 8px calc(8px + env(safe-area-inset-bottom))}
-nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 0;font-size:10.5px;min-width:0;color:var(--dim);border-radius:14px}
+nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 0;font-size:10px;white-space:nowrap;min-width:0;color:var(--dim);border-radius:14px}
 nav button .i{font-size:21px;filter:grayscale(1) opacity(.6)}
 nav button.on{color:var(--text)}
 nav button.on .i{filter:none}
@@ -136,7 +137,7 @@ nav button.on .i{filter:none}
 .catgrid button b{font-size:20px;font-weight:400}
 .field{margin:12px 0}
 .field label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
-.field input{width:100%;background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:13px 14px;color:var(--text);font-size:15px;outline:none}
+.field input,.field select{width:100%;background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:13px 14px;color:var(--text);font-size:15px;outline:none}
 .field input:focus{border-color:var(--accent)}
 .row2{display:flex;gap:10px;margin-top:14px}
 .switch{display:flex;justify-content:space-between;align-items:center;padding:12px 0}
@@ -163,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.13-i';
+const APP_VERSION = '2026.12.13-j';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -2461,7 +2462,7 @@ function subsCard(){
   const total = subs.reduce((s, x) => s + x.amt, 0), flags = subs.filter(x => x.up || x.dup);
   return `<div class="card"><h3>🛡️ שומר המנויים <span class="num" style="color:var(--text)">${fmt(total)}/חודש</span></h3>
     <div style="font-size:12.5px;color:var(--muted);margin:-4px 0 8px">= ${fmt(total * 12)} בשנה${flags.length ? ` · <b style="color:var(--amber)">${flags.length} לבדיקה</b>` : ''}</div>
-    ${subs.map(x => `<div class="kv" data-sub="${esc(x.key)}" style="cursor:pointer"><span>${CATS[x.cat]?.e || ''} ${esc(x.name)}${x.up ? `<div style="font-size:12px;color:var(--amber)">⬆️ התייקר מ-${fmt(x.up.from)} ל-${fmt(x.up.to)}</div>` : ''}${x.dup ? `<div style="font-size:12px;color:var(--red)">⚠️ חויב פעמיים בהפרש קצר: ${x.dupDates.join(', ')}</div>` : ''}</span><b class="num">${fmt(x.amt)} ‹</b></div>`).join('')}
+    ${subs.map(x => `<div class="kv" data-subsc="${esc(x.key)}" style="cursor:pointer"><span>${CATS[x.cat]?.e || ''} ${esc(x.name)}${x.up ? `<div style="font-size:12px;color:var(--amber)">⬆️ התייקר מ-${fmt(x.up.from)} ל-${fmt(x.up.to)}</div>` : ''}${x.dup ? `<div style="font-size:12px;color:var(--red)">⚠️ חויב פעמיים בהפרש קצר: ${x.dupDates.join(', ')}</div>` : ''}</span><b class="num">${fmt(x.amt)} ‹</b></div>`).join('')}
     <div style="font-size:12px;color:var(--dim);margin-top:6px">לחץ על מנוי לכל החיובים שלו</div>
     <div style="font-size:12px;color:var(--dim);margin-top:8px">💡 מנוי שלא השתמשת בו החודש? כל ביטול = ×12 בשנה.</div></div>`;
 }
@@ -3255,13 +3256,124 @@ function viewSetup(){
 }
 
 // ---------- רינדור ראשי ----------
-const TABS = [['home', '🏠', 'בית'], ['tx', '📋', 'תנועות'], ['budget', '🎯', 'תקציב'], ['income', '💰', 'הכנסות'], ['debts', '💸', 'הוצאות'], ['goals', '🐷', 'יעדים'], ['summary', '📊', 'סיכום']];
+
+// ---------- צרכנות חכמה: רשימת קניות חד-פעמיות + חיפוש מבצעים ----------
+const DEALS_URL = 'https://habibody-coach.adirbaum1.workers.dev/deals';
+const shopGet = () => Object.assign({items: [], bought: []}, LS.get('shop', {}));
+const shopSave = x => LS.set('shop', x);
+const devId = () => { let v = LS.get('devId', ''); if (!v) { v = 'k' + Math.random().toString(36).slice(2, 12); LS.set('devId', v); } return v; };
+// האם אפשר לעמוד בזה עכשיו - לפי התחזית של העו"ש
+function shopAfford(price){
+  const cf = cashflow(), lim = state.limits?.bank || 0;
+  if (cf.now === null || !price) return null;
+  const low = cf.min.bal - price;
+  if (low >= 0) return {lvl: 'good', t: `אפשר: גם אחרי הקנייה העו"ש נשאר בפלוס (נקודה נמוכה ${sfmt(low)}).`};
+  if (!lim || low >= -lim * 0.8) return {lvl: 'warn', t: `אפשרי, אבל העו"ש יגיע עד ${sfmt(low)} ב-${dm(cf.min.date)}.`};
+  if (low >= -lim) return {lvl: 'warn', t: `צמוד למסגרת: העו"ש יגיע עד ${sfmt(low)}. עדיף לחכות להכנסה הבאה.`};
+  return {lvl: 'bad', t: `לא עכשיו: זה יוריד את העו"ש עד ${sfmt(low)} - ${fmt(-low - lim)} מעבר למסגרת.`};
+}
+function viewShop(){
+  const S = shopGet(), when = {week: 'השבוע', month: 'החודש', later: 'לא דחוף'};
+  const best = it => (it.res?.offers || [])[0];
+  const items = S.items.slice().sort((a, b) => ({week: 0, month: 1, later: 2}[a.when] ?? 1) - ({week: 0, month: 1, later: 2}[b.when] ?? 1));
+  const totalBest = items.reduce((x, it) => x + (best(it)?.price || it.target || 0), 0);
+  return `
+  <div class="card hero">
+    <div class="k">רשימת "צריך לקנות"</div>
+    <div class="big num">${items.length ? fmt(totalBest) : '—'}</div>
+    <div class="muted" style="font-size:13px">${items.length ? `${items.length} פריטים · לפי המחיר הכי טוב שנמצא (או היעד שלך)` : 'קניות חד-פעמיות: נעליים, טלוויזיה, בגדים... (לא סופר)'}</div>
+  </div>
+  <button class="btn" data-shop="add" style="margin:0 0 12px">➕ מה אתה צריך לקנות?</button>
+  ${items.map(it => { const b = best(it), af = shopAfford(b?.price || it.target), under = b && it.target && b.price <= it.target;
+    return `<div class="card">
+      <h3 style="margin-bottom:2px">🛍️ ${esc(it.name)} <span class="pill" style="font-size:11px">${when[it.when] || 'החודש'}</span></h3>
+      ${it.details ? `<div class="muted" style="font-size:12.5px">${esc(it.details)}</div>` : ''}
+      <div style="display:flex;gap:10px;margin:10px 0">
+        <div class="stat" style="flex:1"><div class="muted">היעד שלך</div><b class="num">${it.target ? fmt(it.target) : '—'}</b></div>
+        <div class="stat" style="flex:1"><div class="muted">הכי זול שנמצא</div><b class="num" style="color:${under ? 'var(--green)' : 'var(--text)'}">${b ? fmt(b.price) : '—'}</b><div class="muted" style="font-size:11.5px">${b ? esc(b.store) : it.res ? 'לא נמצא' : 'עוד לא חיפשנו'}</div></div>
+        ${it.res?.market?.typical ? `<div class="stat" style="flex:1"><div class="muted">מחיר שוק</div><b class="num">${fmt(it.res.market.typical)}</b>${b && b.price < it.res.market.typical ? `<div style="font-size:11.5px;color:var(--green)">חיסכון ${Math.round((1 - b.price / it.res.market.typical) * 100)}%</div>` : ''}</div>` : ''}
+      </div>
+      ${under ? `<div class="pill good" style="white-space:normal;margin-bottom:6px">🎯 נמצא מתחת ליעד שלך!</div>` : ''}
+      ${af ? `<div class="pill ${af.lvl}" style="white-space:normal;margin-bottom:8px">💳 ${af.t}</div>` : ''}
+      ${it.res ? `<div class="muted" style="font-size:11.5px;margin-bottom:8px">נבדק ${timeAgo(it.res.at)}</div>` : ''}
+      <div class="row2">
+        <button class="btn ${it.res ? 'ghost' : ''}" data-shop="search" data-id="${it.id}">${it.res ? '🔄 חפש שוב' : '🔍 חפש מבצעים'}</button>
+        ${it.res ? `<button class="btn ghost" data-shop="res" data-id="${it.id}">כל ההצעות ›</button>` : `<button class="btn ghost" data-shop="edit" data-id="${it.id}">✏️ עריכה</button>`}
+      </div>
+      <div style="display:flex;gap:14px;margin-top:8px;font-size:12.5px"><a data-shop="bought" data-id="${it.id}">✅ קניתי</a>${it.res ? `<a data-shop="edit" data-id="${it.id}">✏️ עריכה</a>` : ''}<a data-shop="del" data-id="${it.id}" style="color:var(--red)">🗑️ מחק</a></div>
+    </div>`; }).join('')}
+  ${S.bought.length ? `<div class="card"><h3>✅ נקנו לאחרונה</h3>${S.bought.slice(-6).reverse().map(x => `<div class="kv"><span>${esc(x.name)}<div class="muted" style="font-size:12px">${dm(x.date)}${x.saved > 0 ? ` · חסכת ${fmt(x.saved)} ממחיר השוק` : ''}</div></span><b class="num">${x.price ? fmt(x.price) : ''}</b></div>`).join('')}</div>` : ''}
+  <div class="muted" style="font-size:12px;margin:4px 2px 16px;line-height:1.6">🔎 החיפוש נעשה ב-AI עם חיפוש ברשת, לפי הדגם שכתבת. ככל שתפרט יותר (דגם, מידה, צבע) - ההשוואה מדויקת יותר. מחירים משתנים - תמיד לוודא באתר לפני הקנייה.</div>`;
+}
+function sheetShopItem(id){
+  const it = shopGet().items.find(x => x.id === id) || {name: '', details: '', target: '', when: 'month'};
+  openSheet(`<h3>${id ? 'עריכת פריט' : '🛍️ מה צריך לקנות?'}</h3>
+    <div class="field"><label>מה</label><input id="shName" value="${esc(it.name)}" placeholder="למשל: נעלי ריצה"></div>
+    <div class="field"><label>פרטים - דגם, מידה, צבע (מומלץ)</label><input id="shDet" value="${esc(it.details || '')}" placeholder="למשל: Nike Pegasus 41, מידה 44"></div>
+    <div style="display:flex;gap:10px">
+      <div class="field" style="flex:1"><label>מחיר יעד (₪)</label><input id="shTgt" type="number" inputmode="decimal" value="${it.target || ''}" placeholder="לא חובה"></div>
+      <div class="field" style="flex:1"><label>עד מתי</label><select id="shWhen">${[['week', 'השבוע'], ['month', 'החודש'], ['later', 'לא דחוף']].map(([k, l]) => `<option value="${k}" ${it.when === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    </div>
+    <button class="btn" data-shop="save" data-id="${id || ''}">שמור</button>`);
+}
+function sheetShopRes(id){
+  const it = shopGet().items.find(x => x.id === id); if (!it?.res) return;
+  const r = it.res;
+  openSheet(`<h3>🔍 ${esc(it.name)}</h3>
+    ${r.assumption ? `<div class="muted" style="font-size:12.5px;margin-bottom:6px">הנחה: ${esc(r.assumption)}</div>` : ''}
+    ${r.market?.typical ? `<div class="kv"><span>מחיר שוק טיפוסי</span><b class="num">${fmt(r.market.typical)}</b></div><div class="muted" style="font-size:12px;margin:-4px 0 8px">טווח: ${fmt(r.market.low || r.market.typical)} - ${fmt(r.market.high || r.market.typical)}</div>` : ''}
+    ${(r.offers || []).map((o, i) => `<div class="kv"><span>${i === 0 ? '🏆 ' : ''}${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.store)} ↗</a>` : esc(o.store)}${o.note ? `<div class="muted" style="font-size:12px">${esc(o.note)}</div>` : ''}</span><b class="num">${fmt(o.price)}</b></div>`).join('') || '<div class="muted">לא נמצאו הצעות עם מחיר ברור.</div>'}
+    ${r.advice ? `<div class="pill" style="white-space:normal;margin-top:10px">💡 ${esc(r.advice)}</div>` : ''}
+    <div class="muted" style="font-size:11.5px;margin-top:10px">נבדק ${timeAgo(r.at)} · מחירים ומלאי משתנים - לוודא באתר.</div>`);
+}
+async function shopSearch(id){
+  const S = shopGet(), it = S.items.find(x => x.id === id); if (!it) return;
+  toast('מחפש מבצעים ברשת... (עד דקה)');
+  try {
+    const key = LS.get('aiKey', '');
+    const r = await fetch(DEALS_URL, {method: 'POST', headers: {'Content-Type': 'application/json', ...(key ? {'X-App-Key': key} : {})},
+      body: JSON.stringify({id: devId(), item: it.name, details: it.details, target: it.target})});
+    const o = await r.json().catch(() => ({}));
+    if (r.status === 401) { const k = prompt('השרת מבקש מפתח (אותו מפתח של המאמן באפליקציית הכושר):'); if (k) { LS.set('aiKey', k.trim()); return shopSearch(id); } return; }
+    if (r.status === 404 || r.status === 405) { toast('שרת החיפוש עוד לא הופעל'); return; }
+    if (!r.ok) { toast(o.error || 'החיפוש נכשל'); return; }
+    const S2 = shopGet(), it2 = S2.items.find(x => x.id === id); if (!it2) return;
+    it2.res = {assumption: o.assumption, market: o.market, offers: o.offers || [], advice: o.advice, at: o.at || new Date().toISOString()};
+    shopSave(S2); render(); sheetShopRes(id);
+  } catch (e) { toast('אין חיבור לשרת החיפוש'); }
+}
+function shopClick(d){
+  if (!d.shop) return false;
+  const S = shopGet(), id = d.id;
+  if (d.shop === 'add') { sheetShopItem(''); return true; }
+  if (d.shop === 'edit') { sheetShopItem(id); return true; }
+  if (d.shop === 'res') { sheetShopRes(id); return true; }
+  if (d.shop === 'search') { shopSearch(id); return true; }
+  if (d.shop === 'save') {
+    const name = $('shName').value.trim(); if (!name) { toast('מה צריך לקנות?'); return true; }
+    const x = {name, details: $('shDet').value.trim(), target: +$('shTgt').value || 0, when: $('shWhen').value};
+    const old = S.items.find(i => i.id === id);
+    if (old) { if (old.name !== x.name || old.details !== x.details) delete old.res; Object.assign(old, x); }
+    else S.items.push({id: 'w' + Date.now().toString(36), ...x, added: todayStr()});
+    shopSave(S); hideSheet(); render(); return true;
+  }
+  if (d.shop === 'del') { if (!confirm('למחוק מהרשימה?')) return true; S.items = S.items.filter(i => i.id !== id); shopSave(S); render(); return true; }
+  if (d.shop === 'bought') {
+    const it = S.items.find(i => i.id === id); if (!it) return true;
+    const p = +prompt('כמה שילמת? (לא חובה)', it.res?.offers?.[0]?.price || '') || 0;
+    S.bought.push({name: it.name, price: p, date: todayStr(), saved: p && it.res?.market?.typical ? Math.round(it.res.market.typical - p) : 0});
+    S.items = S.items.filter(i => i.id !== id); shopSave(S); render(); toast('✅ סומן כנקנה'); return true;
+  }
+  return true;
+}
+
+const TABS = [['home', '🏠', 'בית'], ['tx', '📋', 'תנועות'], ['budget', '🎯', 'תקציב'], ['income', '💰', 'הכנסות'], ['debts', '💸', 'הוצאות'], ['goals', '🐷', 'יעדים'], ['shop', '🛍️', 'צרכנות'], ['summary', '📊', 'סיכום']];
 function render(){
   if (!state.cfg) return viewSetup();
   const months = monthsAvailable();
   if (!state.month) state.month = monthKey(todayStr());
-  const view = {home: viewHome, tx: viewTx, budget: viewBudget, debts: viewExpenses, income: viewIncome, summary: viewSummary, goals: viewGoals}[state.tab];
-  const titles = {home: 'כלכלילי', tx: 'תנועות', budget: 'תקציב', debts: 'הוצאות', income: 'הכנסות', summary: 'סיכום', goals: 'יעדי חיסכון'};
+  const view = {home: viewHome, tx: viewTx, budget: viewBudget, debts: viewExpenses, income: viewIncome, summary: viewSummary, goals: viewGoals, shop: viewShop}[state.tab];
+  const titles = {home: 'כלכלילי', tx: 'תנועות', budget: 'תקציב', debts: 'הוצאות', income: 'הכנסות', summary: 'סיכום', goals: 'יעדי חיסכון', shop: 'צרכנות חכמה'};
   const upd = state.cache?.updated ? timeAgo(state.cache.updated) : '';
   const scrollY = window.scrollY;
   setTimeout(() => { syncNative(); checkApkUpdate(); kalkOpen(); walletPull(); if (!state.extrasLoading) { state.extrasLoading = 1; loadExtras(); } }, 0);
@@ -3275,7 +3387,7 @@ function render(){
       </div>
       <button class="iconbtn" data-act="settings">⚙️</button>
     </div>
-    ${!['goals', 'debts', 'income', 'summary'].includes(state.tab) ? `<div class="month">
+    ${!['goals', 'debts', 'income', 'summary', 'shop'].includes(state.tab) ? `<div class="month">
       <button data-act="mprev" ${months.length && state.month <= months[0] ? 'disabled' : ''}>›</button>
       <div class="lbl">${monthLabel(state.month)}${CS() > 1 ? `<div style="font-size:11.5px;color:var(--muted);font-weight:500"><span dir="ltr">${cycleRange(state.month)}</span></div>` : ''}</div>
       <button data-act="mnext" ${months.length && state.month >= months[months.length - 1] ? 'disabled' : ''}>‹</button>
@@ -3302,10 +3414,11 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-sub],[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-shop],[data-subsc],[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
-  if (d.sub) { sheetSub(d.sub); return; }
+  if (d.shop) { shopClick(d); return; }
+  if (d.subsc) { sheetSub(d.subsc); return; }
   if (d.tog) { const x = $(d.tog); if (x) x.style.display = x.style.display === 'none' ? 'block' : 'none'; return; }
   if (d.hs) { ({inc: sheetHeroInc, bal: sheetHeroBal, tx: sheetHeroTx})[d.hs](state.month); return; }
   if (d.hsgo) { closeSheet(); state.tab = d.hsgo; render(); return; }
