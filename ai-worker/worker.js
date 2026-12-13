@@ -44,7 +44,7 @@ async function deals(req, env) {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST',
       headers: { 'x-api-key': apiKey(env), 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({ model: env.MODEL || 'claude-haiku-5-5', max_tokens: 3000, system: DEALS_SYS, messages,
-        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 6, user_location: { type: 'approximate', country: 'IL', timezone: 'Asia/Jerusalem' } }] }) });
+        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 6 }] }) });
     out = await r.json().catch(() => ({}));
     if (!r.ok) return json({ error: 'החיפוש לא זמין כרגע', detail: out.error && out.error.message }, 502);
     text = (out.content || []).filter(x => x.type === 'text').map(x => x.text).join('\n');
