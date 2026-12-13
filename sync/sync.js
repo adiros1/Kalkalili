@@ -125,7 +125,13 @@ async function main() {
       if (!creds) { log(`[${companyId}] no credentials - skipping`); continue; }
       const t0 = Date.now();
       try {
-        const r = await scrapeOne(companyId, creds, !!LOGIN);
+        let r = await scrapeOne(companyId, creds, !!LOGIN);
+        // כאל: לפעמים כרטיס אחד לא נטען (תקלה זמנית אצלם) - מנסים שוב עד פעמיים, כי הכניסה כבר שמורה ולא עולה SMS
+        for (let k = 0; k < 2 && !r.success && /failed to fetch/i.test(String(r.errorMessage || '')); k++) {
+          log(`[${companyId}] ${r.errorMessage} - retrying in 20s`);
+          await new Promise(res => setTimeout(res, 20000));
+          r = await scrapeOne(companyId, creds, !!LOGIN);
+        }
         if (r.success) {
           const accounts = toRows(companyId, r);
           const n = accounts.reduce((a, x) => a + x.txns.length, 0), p = accounts.reduce((a, x) => a + x.txns.filter(t => t.status === 'pending').length, 0);
