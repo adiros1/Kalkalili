@@ -163,7 +163,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.13-c';
+const APP_VERSION = '2026.12.13-d';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -710,7 +710,9 @@ function cashflow(){
   {
     // הכנסה צפויה
     const r = regularIncomeStatus();
-    if (r && !r.received && r.date <= horizon) events.push({date: r.date, amount: r.amount, label: 'הכנסה קבועה', kind: 'income'});
+    // הגנה מספירה כפולה: אם כבר נכנס לבנק זיכוי בסכום דומה ב-12 הימים האחרונים (גם "בקליטה", גם אם הגיע מוקדם) - הוא כבר בתוך היתרה
+    const early = r && !r.received && raw.some(t => isB(t) && t.amount > 0 && t.date <= today && t.date > addDays(today, -12) && Math.abs(t.amount - r.amount) <= Math.max(50, r.amount * 0.1));
+    if (r && !r.received && !early && r.date <= horizon) events.push({date: r.date, amount: r.amount, label: 'הכנסה קבועה', kind: 'income'});
   }
   // הכנסות/הוצאות ידניות שאמורות לעבור דרך הבנק (למשל ביטוח לאומי)
   manualOccurrences().filter(o => o.method === 'bank' && o.date <= horizon && o.date >= addDays(today, -20) && !bankMatched(o)).forEach(o =>
