@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.17-k';
+const APP_VERSION = '2026.12.17-m';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1931,6 +1931,9 @@ function ecFeedback(D){
 }
 
 // מעקב יומי לכל החודש: לפי התקציב שקבעת לכל קטגוריה - כמה מותר היום, בכלל ובכל קטגוריה
+// קטגוריה "יומית" (סופר, דלק, עישונים...) נמדדת כל יום. קטגוריה "חודשית" (בילויים, אוכל בחוץ, בית...) קופצת - 50 פעם אחת, 600 בפעם אחרת - אז נמדדת רק מול מה שנשאר לחודש
+const catMode = c => LS.get('catMode', {})[c] || (/סופר|דלק|תחבור|עישו|סיגר|קסמים|קפה|מכולת/.test(c) ? 'day' : 'month');
+function toggleCatMode(c){ const m = LS.get('catMode', {}); m[c] = catMode(c) === 'day' ? 'month' : 'day'; LS.set('catMode', m); }
 function dailyData(){
   const today = todayStr(), cur = monthKey(today), start = cycleStartDate(cur), end = addDays(cycleStartDate(nextMonth(cur)), -1);
   const B = monthBudgets(cur), cats = Object.keys(B).filter(c => B[c] > 0 && !FIXED_CATS.includes(c));
@@ -1939,13 +1942,13 @@ function dailyData(){
   // קנייה חד-פעמית גדולה (למשל כל הקסמים של החודש בבת אחת) נספרת בקטגוריה, אבל לא נחשבת "חריגה יומית" בגרף ובפידבק
   const big = [];
   TX.filter(t => isVar(t) && set.has(t.cat) && t.date >= start && t.date <= end).forEach(t => {
-    const v = -t.amount; if (isBulk(t, B[t.cat] / cycleLen(cur))) big.push(t); else byDay[t.date] = (byDay[t.date] || 0) + v;
+    const v = -t.amount; if (catMode(t.cat) !== 'day') {} else if (isBulk(t, B[t.cat] / cycleLen(cur))) big.push(t); else byDay[t.date] = (byDay[t.date] || 0) + v;
     if (t.date < today) before[t.cat] = (before[t.cat] || 0) + v; else if (t.date === today) todayC[t.cat] = (todayC[t.cat] || 0) + v; });
-  const left = ddiff(today, end) + 1, len = cycleLen(cur), totalB = cats.reduce((a, c) => a + B[c], 0), per = totalB / len;
+  const left = ddiff(today, end) + 1, len = cycleLen(cur), dayCats = cats.filter(c => catMode(c) === 'day'), totalB = dayCats.reduce((a, c) => a + B[c], 0), per = totalB / len;
   const rows = cats.map(c => { const allow = Math.max(B[c] - (before[c] || 0), 0) / left, sp = todayC[c] || 0;
-    return {cat: c, B: B[c], spent: (before[c] || 0) + sp, allow, todaySpent: sp, todayLeft: allow - sp, remain: B[c] - (before[c] || 0) - sp}; })
+    return {cat: c, mode: catMode(c), B: B[c], spent: (before[c] || 0) + sp, allow, todaySpent: sp, todayLeft: allow - sp, remain: B[c] - (before[c] || 0) - sp}; })
     .sort((a, b) => b.B - a.B);
-  const todayAllow = rows.reduce((a, r) => a + r.allow, 0), todaySpent = rows.reduce((a, r) => a + r.todaySpent, 0);
+  const dr = rows.filter(r => r.mode === 'day'), todayAllow = dr.reduce((a, r) => a + r.allow, 0), todaySpent = dr.reduce((a, r) => a + r.todaySpent, 0);
   const days = []; for (let i = 6; i >= -1; i--) { const d = addDays(today, -i); if (d < start || d > end) continue; days.push({d, v: byDay[d] || 0, past: d < today, today: d === today}); }
   const past = []; for (let d = start; d < today; d = addDays(d, 1)) past.push(byDay[d] || 0);
   let streak = 0; for (let i = past.length - 1; i >= 0; i--) { if (past[i] <= per + 1) streak++; else break; }
@@ -1973,7 +1976,7 @@ function dailyCard(){
     ${final ? `<div class="muted" style="font-size:13px;line-height:1.6;margin-top:4px">המצב לחוץ - העו"ש צפוי לרדת עד <b class="num" style="color:var(--red)">${sfmt(low)}</b>. כל יום שעומדים במותר מקטין את המינוס. לחיצה על 💡 בקטגוריה - איך לחסוך בה.</div>` : ''}
     <div style="background:var(--card2);border-radius:14px;padding:10px 12px;margin:10px 0">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:10px">
-        <div><div style="font-size:12px;color:var(--muted)">היום מותר - בכל הקטגוריות ביחד</div>
+        <div><div style="font-size:12px;color:var(--muted)">היום מותר - סופר, דלק, עישונים וכו׳ ביחד</div>
           <div class="num" style="font-size:28px;font-weight:800;line-height:1.15;color:${D.todayLeft > 0 ? 'var(--green)' : 'var(--red)'}">${fmt(Math.max(D.todayLeft, 0))}</div>
           <div style="font-size:11.5px;color:var(--dim)">${D.todaySpent ? `הוצאת היום ${fmt(D.todaySpent)} מתוך ${fmt(D.todayAllow)}` : `לפי התקציב שקבעת · בסיס ${fmt(D.per)} ליום`}</div></div>
         ${D.pastN ? `<div style="text-align:center;flex:none"><div class="num" style="font-weight:800;font-size:18px">${D.good}/${D.pastN}</div><div style="font-size:10.5px;color:var(--muted)">ימים<br>ביעד</div></div>` : ''}
@@ -1981,14 +1984,23 @@ function dailyCard(){
       <div style="display:flex;gap:4px;align-items:flex-end;height:46px;margin-top:10px;direction:ltr">${D.days.map(x => { const h = Math.max(x.v / mx * 40, 4), col = x.today ? 'var(--accent)' : x.v <= D.per + 1 ? 'var(--green)' : 'var(--red)';
         return `<div data-dday="${x.d}" title="${dm(x.d)} · ${fmt(x.v)}" style="cursor:pointer;flex:1;display:flex;flex-direction:column;align-items:center;gap:3px"><div style="width:100%;height:${h}px;border-radius:4px 4px 2px 2px;background:${col}"></div><div style="font-size:10.5px;color:${x.today ? 'var(--text)' : 'var(--dim)'}">${+x.d.slice(8)}</div></div>`; }).join('')}</div>
       <div data-dday="${addDays(todayStr(), -1)}" style="cursor:pointer;font-size:13px;line-height:1.6;margin-top:8px">${ecFeedback(D)} <span style="color:var(--accent2);font-size:12px">פירוט ‹</span>${D.yBig.length ? `<div style="font-size:12px;color:var(--muted);margin-top:4px">📦 קנייה מרוכזת אתמול: ${D.yBig.map(t => `${esc(t.cat)} ${fmt(-t.amount)}`).join(', ')} - לא נחשבת חריגה יומית. היא יורדת מהתקציב של הקטגוריה, אז בימים הבאים המותר שם קטן - לא צריך לקנות שוב.</div>` : ''}</div></div>
-    ${D.rows.map((r, i) => `<div data-cat="${esc(r.cat)}" style="padding:9px 0;border-top:1px solid var(--line);cursor:pointer">
+    ${D.rows.filter(r => r.mode === 'day').map((r, i) => `<div data-cat="${esc(r.cat)}" style="padding:9px 0;border-top:1px solid var(--line);cursor:pointer">
       <div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline">
         <b style="font-size:14px">${CATS[r.cat]?.e || ''} ${esc(r.cat)}</b>
         <span style="font-size:13px">היום עד <b class="num" style="color:${r.todayLeft > 0 ? 'var(--green)' : 'var(--red)'}">${fmt(Math.max(r.todayLeft, 0))}</b></span></div>
       ${utilBar(r.spent, r.B)}
-      <div style="font-size:12px;color:var(--muted);margin-top:3px">${r.remain >= 0 ? `נשאר <span class="num">${fmt(r.remain)}</span> עד ${dm(D.end)}` : `<span style="color:var(--red)">חריגה של <span class="num">${fmt(-r.remain)}</span></span>`} · הוצאת <span class="num">${fmt(r.spent)}</span> מתוך <span class="num">${fmt(r.B)}</span>${final ? ` · <a data-ec="d${i}" style="color:var(--accent2)">💡 איך לחסוך</a>` : ''}</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:3px">${r.remain >= 0 ? `נשאר <span class="num">${fmt(r.remain)}</span> עד ${dm(D.end)}` : `<span style="color:var(--red)">חריגה של <span class="num">${fmt(-r.remain)}</span></span>`} · הוצאת <span class="num">${fmt(r.spent)}</span> מתוך <span class="num">${fmt(r.B)}</span>${final ? ` · <a data-ec="d${i}" style="color:var(--accent2)">💡 איך לחסוך</a>` : ''} · <a data-cmode="${esc(r.cat)}" style="color:var(--dim)">⇄ לחודשי</a></div>
       ${final ? `<div id="ectd${i}" style="display:none;font-size:12.5px;line-height:1.6;margin-top:6px;background:var(--card2);border-radius:10px;padding:8px 10px">${ecRule(r.cat).tips.map(t => '• ' + esc(t)).join('<br>')}</div>` : ''}
     </div>`).join('')}
+    ${D.rows.some(r => r.mode === 'month') ? `<div style="margin-top:12px;font-weight:700;font-size:14px">🎈 גמישות - נמדדות מול כל החודש</div>
+      <div class="muted" style="font-size:11.5px;margin-bottom:2px">קטגוריות שקופצות (בילוי ב-50 או ב-600) - לא נספרות ב"היום מותר", רק כמה נשאר עד ${dm(D.end)}</div>
+      ${D.rows.filter(r => r.mode === 'month').map((r, i) => `<div data-cat="${esc(r.cat)}" style="padding:9px 0;border-top:1px solid var(--line);cursor:pointer">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline"><b style="font-size:14px">${CATS[r.cat]?.e || ''} ${esc(r.cat)}</b>
+          <span style="font-size:13px">${r.remain >= 0 ? `נשאר <b class="num" style="color:var(--green)">${fmt(r.remain)}</b>` : `<b class="num" style="color:var(--red)">חריגה ${fmt(-r.remain)}</b>`}</span></div>
+        ${utilBar(r.spent, r.B)}
+        <div style="font-size:12px;color:var(--muted);margin-top:3px">הוצאת <span class="num">${fmt(r.spent)}</span> מתוך <span class="num">${fmt(r.B)}</span>${final ? ` · <a data-ec="m${i}" style="color:var(--accent2)">💡 איך לחסוך</a>` : ''} · <a data-cmode="${esc(r.cat)}" style="color:var(--dim)">⇄ ליומי</a></div>
+        ${final ? `<div id="ectm${i}" style="display:none;font-size:12.5px;line-height:1.6;margin-top:6px;background:var(--card2);border-radius:10px;padding:8px 10px">${ecRule(r.cat).tips.map(t => '• ' + esc(t)).join('<br>')}</div>` : ''}
+      </div>`).join('')}` : ''}
   </div>`;
 }
 
@@ -3554,7 +3566,7 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-bulk],[data-dday],[data-flow],[data-rl],[data-shop],[data-subsc],[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-cmode],[data-bulk],[data-dday],[data-flow],[data-rl],[data-shop],[data-subsc],[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.dday) { sheetDay(d.dday); return; }
@@ -3565,6 +3577,7 @@ document.addEventListener('click', e => {
   if (d.tog) { const x = $(d.tog); if (x) x.style.display = x.style.display === 'none' ? 'block' : 'none'; return; }
   if (d.hs) { ({inc: sheetHeroInc, bal: sheetHeroBal, tx: sheetHeroTx})[d.hs](state.month); return; }
   if (d.hsgo) { closeSheet(); state.tab = d.hsgo; render(); return; }
+  if (d.cmode) { toggleCatMode(d.cmode); render(); return; }
   if (d.bulk) { const i = d.bulk.lastIndexOf('|'), k = d.bulk.slice(0, i); toggleBulk(k, d.bulk.slice(i + 1) === '1'); sheetTx(k); render(); return; }
   if (d.worth) { const i = d.worth.lastIndexOf('|'), k = d.worth.slice(0, i); setWorth(k, +d.worth.slice(i + 1)); sheetTx(k); render(); return; }
   if (d.rate) { const i = d.rate.lastIndexOf('|'), k = d.rate.slice(0, i), v = +d.rate.slice(i + 1); if (worthOf(k) !== v) setWorth(k, v); el.closest('.raterow')?.remove(); toast(v > 0 ? '👍' : '👎 נרשם'); render(); return; }
