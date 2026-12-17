@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.17-b';
+const APP_VERSION = '2026.12.17-c';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1136,6 +1136,46 @@ const planBuffer = inc => Math.round(inc * (+(state.plan?.bufPct ?? 0)) / 100 / 
 // הכנסה צפויה בחודש = הכנסה קבועה (או מה שעודכן לחודש) + הכנסות נוספות שהוזנו
 const regIncome = mk => state.monthInc[mk]?.income ?? state.regInc?.amount ?? state.plan?.income ?? 0;
 const effIncome = mk => regIncome(mk) + manualIncome(mk);
+
+// כמה באמת נשאר להוציא עד סוף המחזור: עו"ש עכשיו + מה שעוד ייכנס - מה שעוד חייב לרדת (קבועות + חיובי אשראי) ± מזומן
+function realLeft(){
+  const cf = cashflow(); if (cf.now === null) return null;
+  const today = todayStr(), cur = monthKey(today), end = addDays(cycleStartDate(nextMonth(cur)), -1);
+  const ev = cf.events.filter(e => e.date <= end);
+  const occ = manualOccurrences().filter(o => o.method === 'cash' && o.date > today && o.date <= end);
+  const incL = [...ev.filter(e => e.amount > 0).map(e => ({date: e.date, label: e.label, amt: e.amount})),
+    ...occ.filter(o => o.type === 'income').map(o => ({date: o.date, label: o.desc + ' (מזומן)', amt: o.amount}))];
+  const fixL = [...ev.filter(e => e.amount < 0 && e.kind !== 'card').map(e => ({date: e.date, label: e.label, amt: -e.amount})),
+    ...occ.filter(o => o.type === 'expense').map(o => ({date: o.date, label: o.desc + ' (מזומן)', amt: o.amount}))];
+  const cardL = ev.filter(e => e.kind === 'card').map(e => ({date: e.date, label: e.label, amt: -e.amount}));
+  const tot = L => L.reduce((x, i) => x + i.amt, 0);
+  const r = {end, bank: cf.now, at: liveBalance()?.at, incL, fixL, cardL, inc: tot(incL), fixed: tot(fixL), cards: tot(cardL)};
+  r.total = r.bank + r.inc - r.fixed - r.cards;
+  r.days = Math.max(1, Math.round((new Date(end) - new Date(today)) / 864e5) + 1);
+  return r;
+}
+// כל כרטיס: כמה בשימוש (עוד לא ירד מהבנק), מתי החיוב הבא, ומה פנוי מול המסגרת
+function cardsUsage(){
+  const today = todayStr(), L = state.limits?.cards || {};
+  return cardsList().filter(a => !DIRECT_ACCS.has(a)).map(a => {
+    const tx = (state.cache?.transactions || []).filter(t => t.account === a && t.amount < 0 && (t.chargeDate || t.date) > today);
+    const used = tx.reduce((x, t) => x - t.amount, 0), next = tx.map(t => t.chargeDate || t.date).sort()[0];
+    return {acc: a, used, next, lim: +L[a] || 0, tx};
+  }).filter(c => c.used > 0).sort((x, y) => (x.next || '').localeCompare(y.next || ''));
+}
+function sheetRealLeft(kind){
+  const R = realLeft(); if (!R) return;
+  const list = (L, sign) => L.length ? L.slice().sort((a, b) => a.date.localeCompare(b.date)).map(i => `<div class="kv"><span>${esc(i.label)}<div class="muted" style="font-size:12px">${dayLabel(i.date)}</div></span><b class="num">${sign}${fmt(i.amt)}</b></div>`).join('') : '<div class="muted">אין</div>';
+  if (kind === 'bank') return openSheet(`<h3>🏦 עו"ש עכשיו: <span class="num">${sfmt(R.bank)}</span></h3><div class="muted" style="font-size:13px;line-height:1.6">${R.at ? 'יתרה אמיתית מהבנק, נכון ל-' + timeAgo(R.at) + '. ' : ''}${R.bank < 0 ? 'מינוס = כסף שכבר חייבים לבנק (במסגרת האשראי), ועליו משלמים ריבית.' : ''}${state.limits?.bank ? `<br>מסגרת בבנק: ${fmt(state.limits.bank)} · ${R.bank < -state.limits.bank ? `<b style="color:var(--red)">חריגה של ${fmt(-R.bank - state.limits.bank)}</b>` : `עד חריגה נשארו ${fmt(state.limits.bank + R.bank)}`}` : ''}</div>`);
+  if (kind === 'inc') return openSheet(`<h3>💰 עוד ייכנס עד ${dm(R.end)}: <span class="num">${fmt(R.inc)}</span></h3>${list(R.incL, '+')}`);
+  if (kind === 'fixed') return openSheet(`<h3>🔒 קבועות שעוד ירדו: <span class="num">${fmt(R.fixed)}</span></h3>${list(R.fixL, '−')}`);
+  if (kind === 'cards') return openSheet(`<h3>💳 חיובי אשראי עד ${dm(R.end)}: <span class="num">${fmt(R.cards)}</span></h3>${list(R.cardL, '−')}<div class="muted" style="font-size:12px;margin-top:8px">לחיצה על כרטיס בבלוק "כרטיסי אשראי" מראה את הקניות שמרכיבות כל חיוב.</div>`);
+  if (kind === 'total') return openSheet(`<h3>= צפוי בסוף המחזור: <span class="num">${sfmt(R.total)}</span></h3><div class="muted" style="font-size:13px;line-height:1.7">עו"ש ${sfmt(R.bank)} + ייכנס ${fmt(R.inc)} − קבועות ${fmt(R.fixed)} − אשראי ${fmt(R.cards)}.<br>זה המצב ב-${dm(R.end)} אם לא תוציא עוד שקל. ${R.total > 0 ? `מה שמעל אפס - זה מה שאפשר להוציא, כ-${fmt(R.total / R.days)} ליום.` : 'מתחת לאפס - כל הוצאה נוספת מגדילה את המינוס.'}<br>לא כולל את המסגרות (הלוואה עם ריבית - לא כסף שלך).</div>`);
+  const c = cardsUsage().find(x => x.acc === kind.slice(5)); if (!c) return;
+  const byBill = {}; c.tx.forEach(t => { const d = t.chargeDate || t.date; (byBill[d] = byBill[d] || []).push(t); });
+  openSheet(`<h3>💳 ${esc(accLabel(c.acc))}</h3><div class="muted" style="font-size:13px">בשימוש ${fmt(c.used)}${c.lim ? ` מתוך ${fmt(c.lim)} · פנוי ${fmt(Math.max(c.lim - c.used, 0))}` : ' · לא הוזנה מסגרת'}</div>
+    ${Object.keys(byBill).sort().map(d => `<div style="font-weight:700;margin:12px 0 4px">יורד ב-${dm(d)} · <span class="num">${fmt(byBill[d].reduce((x, t) => x - t.amount, 0))}</span></div>${byBill[d].sort((a, b) => b.date.localeCompare(a.date)).map(t => `<div class="kv"><span>${esc(t.description)}<div class="muted" style="font-size:12px">${dm(t.date)}${t.memo ? ' · ' + esc(t.memo) : ''}</div></span><b class="num">${fmt(-t.amount)}</b></div>`).join('')}`).join('')}`);
+}
 // תוכנית החודש: הכנסה -> קודם קבועות (כולל שכירות במזומן), כרית וחיסכון מתוכנן -> מה שנשאר להוצאות משתנות
 function monthPlan(mk, noRoll){
   const p = state.plan; if (!p) return {budgets: state.budgets, saving: 0, surplus: 0, inc: effIncome(mk), fixedSum: 0, buf: 0};
@@ -1220,21 +1260,27 @@ function viewBudget(){
   const daysLeft = isCur ? cycleLen(state.month) - cycleDay(todayStr()) + 1 : 0;
   return `
   <div class="card hero">
-    <div class="k">נשאר להוצאות משתנות</div>
-    ${totalB ? `<div class="big num">${fmt(Math.max(totalB - totalS, 0))}</div>
-      <span class="pill ${totalS > totalB ? 'bad' : 'good'}">${totalS > totalB ? 'חריגה של ' + fmt(totalS - totalB) : 'נשאר מתוך ' + fmt(totalB)}</span>
-      ${isCur && totalB > totalS ? `<div style="margin-top:12px;font-size:13px;color:var(--muted)">כ-<b class="num" style="color:var(--text)">${fmt((totalB - totalS) / daysLeft)}</b> ליום ב-${daysLeft} הימים שנשארו</div>` : ''}
-      <div class="bar" style="height:8px;margin-top:14px"><div style="width:${Math.min(totalS / totalB * 100, 100)}%;background:${totalS > totalB ? 'var(--red)' : 'linear-gradient(90deg,var(--accent),var(--accent2))'}"></div></div>`
-    : `<div style="font-size:18px;font-weight:700;margin:6px 0">עוד לא הגדרת תקציב</div><div style="color:var(--muted);font-size:13.5px">האפליקציה תבנה תקציב לפי ההכנסות וההוצאות שלך</div>`}
-    ${state.plan ? `<div style="margin-top:12px;font-size:13px;color:var(--muted);display:flex;justify-content:space-between;align-items:center">
-      <span>💰 הכנסה צפויה ב${HEB_MONTHS[+state.month.slice(5) - 1]}: <b class="num" style="color:var(--text)">${fmt(effIncome(state.month))}</b>${effIncome(state.month) !== state.plan.income ? ` <span style="color:${effIncome(state.month) > state.plan.income ? 'var(--green)' : 'var(--red)'}">(${effIncome(state.month) > state.plan.income ? '+' : '-'}${fmt(effIncome(state.month) - state.plan.income)})</span>` : ''}</span>
-      <a data-act="monthinc" style="color:var(--accent2);cursor:pointer">שינוי</a></div>
-      ${(() => { const mp = monthPlan(state.month); return `
-      <div style="margin-top:6px;font-size:13px;color:var(--muted)">🔒 קבועות (כולל שכירות): <b class="num" style="color:var(--text)">${fmt(mp.fixedSum)}</b></div>
-      ${mp.payoff ? `<div style="margin-top:6px;font-size:13px;color:var(--muted)">🔻 קיזוז מינוס: <b class="num" style="color:var(--accent2)">${fmt(mp.payoff)}</b> <span style="color:var(--dim)">(מינוס נוכחי ${fmt(overdraftNow())} · ~${Math.ceil(overdraftNow() / mp.payoff)} חודשים לסגירה)</span></div>` : ''}
-      ${mp.saving ? `<div style="margin-top:6px;font-size:13px;color:var(--muted)">🐷 חיסכון מתוכנן: <b class="num" style="color:var(--green)">${fmt(mp.saving)}</b></div>` : ''}
-      ${mp.surplus >= 50 ? `<div style="margin-top:6px;font-size:13px;color:var(--muted)">✨ עודף לא מוקצה: <b class="num" style="color:var(--green)">${fmt(mp.surplus)}</b> <span style="color:var(--dim)">${(() => { const n = cashflow().now; return n !== null && n < 0 ? `- עדיף לסגור איתו את המינוס בעו"ש (${sfmt(n)})` : '- אפשר להעביר לחיסכון'; })()}</span></div>` : ''}
-      ${mp.short ? `<div class="pill bad" style="margin-top:8px;white-space:normal">חסרים ${fmt(mp.short)} כדי לכסות את הקבועות${mp.payoff ? ', הקיזוז' : ''} והחיסכון</div>` : ''}`; })()}` : ''}
+    ${(() => { const R = isCur ? realLeft() : null; if (!R) return `<div class="k">נשאר להוצאות משתנות לפי התקציב</div>${totalB ? `<div class="big num">${fmt(Math.max(totalB - totalS, 0))}</div>` : ''}`;
+      const row = (ic, label, val, expl, col, k) => `<div data-rl="${k}" style="cursor:pointer;display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid var(--line)"><div><div style="font-size:13.5px">${ic} ${label}</div><div style="font-size:11.5px;color:var(--dim);margin-top:1px">${expl}</div></div><b class="num" style="white-space:nowrap;color:${col || 'var(--text)'}">${val}</b></div>`;
+      return `<div class="k">כמה באמת נשאר להוציא עד ${dm(R.end)}</div>
+      <div class="big num" style="color:${R.total > 0 ? 'var(--text)' : 'var(--red)'}">${fmt(Math.max(R.total, 0))}</div>
+      ${R.total > 0 ? `<div style="font-size:13px;color:var(--muted)">כ-<b class="num" style="color:var(--text)">${fmt(R.total / R.days)}</b> ליום ב-${R.days} הימים שנשארו</div>`
+        : `<div class="pill bad" style="white-space:normal;margin-top:4px">אין כרגע כסף פנוי: גם בלי לקנות כלום, צפוי לסיים את המחזור ב-${sfmt(R.total)}. כל הוצאה נוספת מגדילה את המינוס.</div>`}
+      <div style="margin-top:12px">
+        ${row('🏦', 'עו"ש עכשיו', sfmt(R.bank), 'היתרה בבנק כרגע. מינוס = כסף שכבר חייבים לבנק', R.bank < 0 ? 'var(--red)' : '', 'bank')}
+        ${row('💰', 'עוד ייכנס עד ' + dm(R.end), '+' + fmt(R.inc), 'משכורת / ביטוח לאומי ומזומן שעוד לא הגיעו', 'var(--green)', 'inc')}
+        ${row('🔒', 'קבועות שעוד ירדו', '−' + fmt(R.fixed), 'שכירות, הלוואות, מנויים וכו׳ שעוד לא שולמו במחזור', 'var(--red)', 'fixed')}
+        ${row('💳', 'חיובי אשראי שעוד ירדו', '−' + fmt(R.cards), 'קניות שכבר עשית בכרטיס - יירדו מהבנק עד ' + dm(R.end), 'var(--red)', 'cards')}
+        ${row('=', 'צפוי בסוף המחזור', sfmt(R.total), 'אם לא תוציא עוד שקל עד ' + dm(R.end), R.total < 0 ? 'var(--red)' : 'var(--green)', 'total')}
+      </div>
+      ${(() => { const C = cardsUsage(); if (!C.length) return ''; return `<div style="margin-top:14px;font-weight:700;font-size:14px">💳 כרטיסי אשראי</div>
+        ${C.map(c => `<div data-rl="card:${esc(c.acc)}" style="cursor:pointer;padding:8px 0;border-top:1px solid var(--line)">
+          <div style="display:flex;justify-content:space-between;font-size:13.5px"><span>${esc(accLabel(c.acc))}</span><span style="color:var(--muted);font-size:12.5px">${c.next ? 'יורד ב-' + dm(c.next) : ''} ‹</span></div>
+          ${c.lim ? utilBar(c.used, c.lim) : ''}
+          <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-top:3px"><span>בשימוש <b class="num">${fmt(c.used)}</b>${c.lim ? ` מתוך ${fmt(c.lim)}` : ''}</span>${c.lim ? `<span style="color:${c.lim - c.used < c.lim * 0.1 ? 'var(--red)' : 'var(--green)'}">פנוי ${fmt(Math.max(c.lim - c.used, 0))}</span>` : `<a data-act="setlimits" style="font-size:12px">הזן מסגרת</a>`}</div></div>`).join('')}
+        <div style="display:flex;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line);font-size:13px"><span>סה"כ שיירד בחיובי האשראי הקרובים</span><b class="num">${fmt(C.reduce((x, c) => x + c.used, 0))}</b></div>`; })()}`; })()}
+    ${totalB ? `<div style="margin-top:14px;font-size:12.5px;color:var(--muted)">📋 תקציב ההוצאות המשתנות שבנית: הוצאת <b class="num" style="color:var(--text)">${fmt(totalS)}</b> מתוך <b class="num" style="color:var(--text)">${fmt(totalB)}</b> <span style="color:var(--dim)">(יעד לפי קטגוריות - לא כסף שיש לך)</span></div>
+      <div class="bar" style="height:6px;margin-top:8px"><div style="width:${Math.min(totalS / totalB * 100, 100)}%;background:${totalS > totalB ? 'var(--red)' : 'linear-gradient(90deg,var(--accent),var(--accent2))'}"></div></div>` : ''}
     <button class="btn" style="margin-top:16px" data-act="wizard">✨ ${totalB ? 'בנה תקציב מחדש' : 'בנה לי תקציב'}</button>
   </div>
   ${fixedCats.length ? `<div class="card">
@@ -3421,9 +3467,10 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-shop],[data-subsc],[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-rl],[data-shop],[data-subsc],[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
+  if (d.rl) { sheetRealLeft(d.rl); return; }
   if (d.shop) { shopClick(d); return; }
   if (d.subsc) { sheetSub(d.subsc); return; }
   if (d.tog) { const x = $(d.tog); if (x) x.style.display = x.style.display === 'none' ? 'block' : 'none'; return; }
