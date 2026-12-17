@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.17-g';
+const APP_VERSION = '2026.12.17-h';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1936,8 +1936,10 @@ function dailyData(){
   const B = monthBudgets(cur), cats = Object.keys(B).filter(c => B[c] > 0 && !FIXED_CATS.includes(c));
   if (!cats.length) return null;
   const set = new Set(cats), byDay = {}, before = {}, todayC = {};
+  // קנייה חד-פעמית גדולה (למשל כל הקסמים של החודש בבת אחת) נספרת בקטגוריה, אבל לא נחשבת "חריגה יומית" בגרף ובפידבק
+  const big = [];
   TX.filter(t => isVar(t) && set.has(t.cat) && t.date >= start && t.date <= end).forEach(t => {
-    const v = -t.amount; byDay[t.date] = (byDay[t.date] || 0) + v;
+    const v = -t.amount; if (v >= 400) big.push(t); else byDay[t.date] = (byDay[t.date] || 0) + v;
     if (t.date < today) before[t.cat] = (before[t.cat] || 0) + v; else if (t.date === today) todayC[t.cat] = (todayC[t.cat] || 0) + v; });
   const left = ddiff(today, end) + 1, len = cycleLen(cur), totalB = cats.reduce((a, c) => a + B[c], 0), per = totalB / len;
   const rows = cats.map(c => { const allow = Math.max(B[c] - (before[c] || 0), 0) / left, sp = todayC[c] || 0;
@@ -1948,7 +1950,8 @@ function dailyData(){
   const past = []; for (let d = start; d < today; d = addDays(d, 1)) past.push(byDay[d] || 0);
   let streak = 0; for (let i = past.length - 1; i >= 0; i--) { if (past[i] <= per + 1) streak++; else break; }
   const y = past.length ? {v: past[past.length - 1]} : null;
-  return {end, left, per, rows, todayAllow, todaySpent, todayLeft: todayAllow - todaySpent, days, y, streak, good: past.filter(v => v <= per + 1).length, pastN: past.length, totalB};
+  const yd = addDays(today, -1), yBig = big.filter(t => t.date === yd);
+  return {yBig, end, left, per, rows, todayAllow, todaySpent, todayLeft: todayAllow - todaySpent, days, y, streak, good: past.filter(v => v <= per + 1).length, pastN: past.length, totalB};
 }
 function dailyCard(){
   let D = null; try { D = dailyData(); } catch (e) { return ''; } if (!D) return '';
@@ -1968,7 +1971,7 @@ function dailyCard(){
       </div>
       <div style="display:flex;gap:4px;align-items:flex-end;height:46px;margin-top:10px;direction:ltr">${D.days.map(x => { const h = Math.max(x.v / mx * 40, 4), col = x.today ? 'var(--accent)' : x.v <= D.per + 1 ? 'var(--green)' : 'var(--red)';
         return `<div title="${dm(x.d)} · ${fmt(x.v)}" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px"><div style="width:100%;height:${h}px;border-radius:4px 4px 2px 2px;background:${col}"></div><div style="font-size:10.5px;color:${x.today ? 'var(--text)' : 'var(--dim)'}">${+x.d.slice(8)}</div></div>`; }).join('')}</div>
-      <div style="font-size:13px;line-height:1.6;margin-top:8px">${ecFeedback(D)}</div></div>
+      <div style="font-size:13px;line-height:1.6;margin-top:8px">${ecFeedback(D)}${D.yBig.length ? `<div style="font-size:12px;color:var(--muted);margin-top:4px">לא כולל קנייה חד-פעמית: ${D.yBig.map(t => `${esc(t.cat)} ${fmt(-t.amount)}`).join(', ')} - היא נספרת בתקציב של הקטגוריה למטה.</div>` : ''}</div></div>
     ${D.rows.map((r, i) => `<div data-cat="${esc(r.cat)}" style="padding:9px 0;border-top:1px solid var(--line);cursor:pointer">
       <div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline">
         <b style="font-size:14px">${CATS[r.cat]?.e || ''} ${esc(r.cat)}</b>
