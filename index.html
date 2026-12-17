@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.17-j';
+const APP_VERSION = '2026.12.17-k';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -2065,7 +2065,17 @@ function endCycleRecapCard(){
 // ---------- 📦 קנייה מרוכזת: נספרת בתקציב הקטגוריה, אבל לא כ"חריגה יומית" ----------
 const bulkMark = key => LS.get('bulk', {})[key];   // true / false (ידני) או undefined (אוטומטי)
 function toggleBulk(key, auto){ const b = LS.get('bulk', {}); b[key] = !(b[key] ?? auto); LS.set('bulk', b); }
-function isBulk(t, perCat){ const m = bulkMark(txKey(t)); if (m !== undefined) return m; const v = -t.amount; return v >= 400 || (perCat > 0 && v >= Math.max(5 * perCat, 60)); }
+// גודל קנייה "רגיל" בקטגוריה (חציון 90 יום) - כדי שקניות רגילות של 200 בקסמים לא ייחשבו מרוכזות, רק החבילה הגדולה
+let _typ = {k: '', m: {}};
+function typicalBuy(cat){
+  const k = (TX.length) + '|' + todayStr(); if (_typ.k !== k) {
+    const from = addDays(todayStr(), -90), g = {}; TX.filter(t => t.amount < 0 && t.date >= from).forEach(t => (g[t.cat] = g[t.cat] || []).push(-t.amount));
+    _typ = {k, m: Object.fromEntries(Object.entries(g).map(([c, a]) => { a.sort((x, y) => x - y); return [c, a[Math.floor(a.length / 2)]]; }))}; }
+  return _typ.m[cat] || 0;
+}
+function isBulk(t, perCat){ const m = bulkMark(txKey(t)); if (m !== undefined) return m; const v = -t.amount, typ = typicalBuy(t.cat);
+  // מרוכזת = גדולה פי 2.5 מקנייה רגילה בקטגוריה, וגם לפחות 5 ימים של התקציב היומי שלה (או ממש גדולה: 400+ ופי 2 מהרגיל)
+  return (v >= 2.5 * typ && perCat > 0 && v >= Math.max(5 * perCat, 60)) || (v >= 400 && v >= 2 * typ); }
 // ---------- 👍👎 היה שווה? ----------
 const worthOf = key => LS.get('worth', {})[key] || 0;
 function setWorth(key, v){ const w = LS.get('worth', {}); if (w[key] === v) delete w[key]; else w[key] = v; LS.set('worth', w); }
