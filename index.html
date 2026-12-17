@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.17-a';
+const APP_VERSION = '2026.12.17-b';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -717,6 +717,9 @@ function cashflow(){
     // רק זיכוי שהגיע קרוב לתאריך הצפוי של *אותה* הכנסה (עד 20 יום לפני) - לא ההכנסה של החודש הקודם
     const early = r && !r.received && raw.some(t => isB(t) && t.amount > 0 && t.date <= today && t.date > addDays(r.date, -20) && Math.abs(t.amount - r.amount) <= Math.max(50, r.amount * 0.1));
     if (r && !r.received && !early && r.date <= horizon) events.push({date: r.date, amount: r.amount, label: 'הכנסה קבועה', kind: 'income'});
+    // ההכנסה של החודש הזה כבר נכנסה - אז הבאה בתור (בחודש הבא) צריכה להיכנס לתחזית אם היא בטווח
+    if (r && (r.received || early)) { const [y, m, d] = r.date.split('-').map(Number), nx = new Date(y, m, Math.min(r.day || d, 28)), nd = `${nx.getFullYear()}-${String(nx.getMonth() + 1).padStart(2, '0')}-${String(nx.getDate()).padStart(2, '0')}`;
+      if (nd > today && nd <= horizon) events.push({date: nd, amount: r.amount, label: 'הכנסה קבועה', kind: 'income'}); }
   }
   // הכנסות/הוצאות ידניות שאמורות לעבור דרך הבנק (למשל ביטוח לאומי)
   manualOccurrences().filter(o => o.method === 'bank' && o.date <= horizon && o.date >= addDays(today, -20) && !bankMatched(o)).forEach(o =>
@@ -1047,6 +1050,7 @@ function limitsCard(){
         ${bankPeak > bankUsed ? `<span style="color:${bankPeak > L.bank ? 'var(--red)' : 'inherit'}">בשיא: ${Math.round(bankPeak / L.bank * 100)}% ב-${dm(cf.min.date)}</span>` : ''}
       </div>${bankPeak > L.bank ? `<div class="pill bad" style="margin-top:8px;white-space:normal">⚠️ צפויה חריגה מהמסגרת ב-${fmt(bankPeak - L.bank)}</div>` : ''}`}
     </div>` : ''}
+    ${cards.filter(a => !L.cards?.[a]).length ? `<div style="padding:10px 0;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted)">💳 בלי מסגרת מוגדרת: ${cards.filter(a => !L.cards?.[a]).map(a => esc(accLabel(a))).join(' · ')} · <a data-act="setlimits">הזן מסגרת</a></div>` : ''}
     ${cards.filter(a => L.cards?.[a]).map(a => {
       const used = cardUnbilled(a), lim = L.cards[a];
       return `<div style="padding:10px 0;border-top:1px solid var(--line)">
