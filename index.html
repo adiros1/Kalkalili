@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.17-d';
+const APP_VERSION = '2026.12.17-e';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -234,7 +234,7 @@ const LS = {
 
 const state = {
   cfg: LS.get('cfg', null),            // {url, token}
-  cache: LS.get('cache', null),        // {updated, transactions}
+  cache: (c => c && Object.assign(c, {transactions: dedupeTx(c.transactions)}))(LS.get('cache', null)),        // {updated, transactions}
   overrides: LS.get('overrides', {}),  // key -> category (תנועה בודדת)
   notes: LS.get('notes', {}),          // key -> הערה חופשית לתנועה
   splits: LS.get('splits', {}),        // key -> [{cat, amount, note}] פיצול תנועה לכמה קטגוריות
@@ -296,6 +296,11 @@ function categorize(t){
   return 'אחר';
 }
 
+// אותו תשלום שחברת האשראי מחזירה פעמיים (למשל תשלום אחרון בעסקת תשלומים: 477.27 וגם 477.26) - נשאר אחד
+function dedupeTx(L){
+  const seen = new Set();
+  return (L || []).filter(t => { if (!t.id || !t.memo) return true; const k = [t.account, t.id, t.date, t.memo].join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
+}
 // ---------- עיבוד נתונים ----------
 // כרטיס דיירקט: הבנק רושם "דירקט" מיד, אבל חברת האשראי מציגה את העסקה (עם שם העסק) רק אחרי יום-יומיים.
 // שורת "דירקט" בבנק מוסתרת רק כשהעסקה המקבילה כבר הגיעה מהכרטיס - אחרת היא נספרת כהוצאה, כדי שלא תיעלם בינתיים.
@@ -414,7 +419,7 @@ async function refresh(silent){
   state.loading = true; render();
   try {
     const data = await fetchData();
-    state.cache = {updated: data.updated, transactions: data.transactions, accounts: data.accounts || []};
+    state.cache = {updated: data.updated, transactions: dedupeTx(data.transactions), accounts: data.accounts || []};
     LS.set('cache', state.cache);
     processData();
     if (!silent) toast('הנתונים עודכנו ✓');
@@ -3297,7 +3302,7 @@ function viewSetup(){
     try {
       const data = await fetchData(cfg);
       state.cfg = cfg; LS.set('cfg', cfg);
-      state.cache = {updated: data.updated, transactions: data.transactions, accounts: data.accounts || []}; LS.set('cache', state.cache);
+      state.cache = {updated: data.updated, transactions: dedupeTx(data.transactions), accounts: data.accounts || []}; LS.set('cache', state.cache);
       processData(); state.month = monthKey(todayStr());
       document.body.style.paddingBottom = '';
       render(); toast(`מחובר! ${data.transactions.length} תנועות נטענו`);
