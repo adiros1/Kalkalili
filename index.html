@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.17-c';
+const APP_VERSION = '2026.12.17-d';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -3420,13 +3420,14 @@ function shopClick(d){
   return true;
 }
 
-const TABS = [['home', '🏠', 'בית'], ['tx', '📋', 'תנועות'], ['budget', '🎯', 'תקציב'], ['income', '💰', 'הכנסות'], ['debts', '💸', 'הוצאות'], ['goals', '🐷', 'יעדים'], ['shop', '🛍️', 'צרכנות'], ['summary', '📊', 'סיכום']];
+const TABS = [['home', '🏠', 'בית'], ['tx', '📋', 'תנועות'], ['budget', '🎯', 'תקציב'], ['flow', '💰', 'הכנסות והוצאות'], ['goals', '🐷', 'יעדים'], ['shop', '🛍️', 'צרכנות'], ['summary', '📊', 'סיכום']];
 function render(){
   if (!state.cfg) return viewSetup();
   const months = monthsAvailable();
   if (!state.month) state.month = monthKey(todayStr());
+  if (['income', 'debts'].includes(state.tab)) state.flowSub = state.tab;
   const view = {home: viewHome, tx: viewTx, budget: viewBudget, debts: viewExpenses, income: viewIncome, summary: viewSummary, goals: viewGoals, shop: viewShop}[state.tab];
-  const titles = {home: 'כלכלילי', tx: 'תנועות', budget: 'תקציב', debts: 'הוצאות', income: 'הכנסות', summary: 'סיכום', goals: 'יעדי חיסכון', shop: 'צרכנות חכמה'};
+  const titles = {home: 'כלכלילי', tx: 'תנועות', budget: 'תקציב', debts: 'הכנסות והוצאות', income: 'הכנסות והוצאות', summary: 'סיכום', goals: 'יעדי חיסכון', shop: 'צרכנות חכמה'};
   const upd = state.cache?.updated ? timeAgo(state.cache.updated) : '';
   const scrollY = window.scrollY;
   setTimeout(() => { syncNative(); checkApkUpdate(); kalkOpen(); walletPull(); if (!state.extrasLoading) { state.extrasLoading = 1; loadExtras(); } }, 0);
@@ -3434,7 +3435,7 @@ function render(){
     <div class="top">
       <button class="iconbtn ${state.loading ? 'spin' : ''}" data-act="refresh"><span>↻</span></button>
       <div class="ttl">
-        <div class="tline">${state.tab !== 'home' ? `<span class="te">${(TABS.find(t => t[0] === state.tab) || [])[1] || ''}</span>` : ''}<h1>${titles[state.tab]}</h1></div>
+        <div class="tline">${state.tab !== 'home' ? `<span class="te">${(TABS.find(t => t[0] === (['income', 'debts'].includes(state.tab) ? 'flow' : state.tab)) || [])[1] || ''}</span>` : ''}<h1>${titles[state.tab]}</h1></div>
         <div class="bar"></div>
         <div class="sub">${state.loading ? 'מעדכן...' : upd ? `<i></i>עודכן ${upd}` : ''}</div>
       </div>
@@ -3445,8 +3446,9 @@ function render(){
       <div class="lbl">${monthLabel(state.month)}${CS() > 1 ? `<div style="font-size:11.5px;color:var(--muted);font-weight:500"><span dir="ltr">${cycleRange(state.month)}</span></div>` : ''}</div>
       <button data-act="mnext" ${months.length && state.month >= months[months.length - 1] ? 'disabled' : ''}>‹</button>
     </div>` : '<div style="height:6px"></div>'}
-    <div class="wrap">${view()}</div>
-    <nav>${TABS.map(([k, i, l]) => `<button class="${state.tab === k ? 'on' : ''}" data-tab="${k}"><span class="i">${i}</span>${l}</button>`).join('')}</nav>`;
+    <div class="wrap">${['income', 'debts'].includes(state.tab) ? `<div class="seg" style="display:flex;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px;margin-bottom:12px">${[['income', '💰 הכנסות'], ['debts', '💸 הוצאות']].map(([k, l]) => `<button data-flow="${k}" style="flex:1;padding:9px 0;border-radius:10px;font-weight:700;font-size:14px;${state.tab === k ? 'background:linear-gradient(90deg,var(--accent),var(--accent2));color:#fff' : 'color:var(--muted)'}">${l}</button>`).join('')}</div>` : ''}${view()}</div>
+    <nav>${TABS.map(([k, i, l]) => { const flow = k === 'flow', on = flow ? ['income', 'debts'].includes(state.tab) : state.tab === k;
+      return `<button class="${on ? 'on' : ''}" data-tab="${flow ? (state.flowSub || 'income') : k}"${flow ? ' style="white-space:normal;line-height:1.1"' : ''}><span class="i">${i}</span>${l}</button>`; }).join('')}</nav>`;
   window.scrollTo(0, scrollY);
   const q = $('q');
   if (q) q.oninput = e => { state.search = e.target.value; const pos = e.target.selectionStart; render(); const nq = $('q'); nq.focus(); nq.setSelectionRange(pos, pos); };
@@ -3467,9 +3469,10 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-rl],[data-shop],[data-subsc],[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-flow],[data-rl],[data-shop],[data-subsc],[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
+  if (d.flow) { if (state.tab !== d.flow) { state.tab = d.flow; history.replaceState({tab: d.flow}, ''); render(); } return; }
   if (d.rl) { sheetRealLeft(d.rl); return; }
   if (d.shop) { shopClick(d); return; }
   if (d.subsc) { sheetSub(d.subsc); return; }
