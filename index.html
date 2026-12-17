@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.17-f';
+const APP_VERSION = '2026.12.17-g';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1953,8 +1953,12 @@ function dailyData(){
 function dailyCard(){
   let D = null; try { D = dailyData(); } catch (e) { return ''; } if (!D) return '';
   const mx = Math.max(D.per * 2, ...D.days.map(x => x.v), 1);
-  return `<div class="card">
-    <div style="font-weight:800;font-size:16px">📅 מעקב יומי · עוד ${D.left} ימים עד ${dm(D.end)}</div>
+  // לקראת סוף המחזור, כשהמצב לחוץ - אותו כרטיס הופך ל"ישורת אחרונה" עם טיפים לכל קטגוריה
+  let low = null; try { const cf = cashflow(); low = cf.now === null ? null : Math.min(cf.min?.bal ?? cf.now, realLeft()?.total ?? 0); } catch (e) {}
+  const final = D.left <= 12 && low !== null && low < 0;
+  return `<div class="card"${final ? ' style="border:1px solid rgba(255,107,122,.45);background:linear-gradient(160deg,rgba(255,107,122,.12),rgba(20,26,38,1) 65%)"' : ''}>
+    <div style="font-weight:800;font-size:16px">${final ? '🧯 ישורת אחרונה' : '📅 מעקב יומי'} · עוד ${D.left} ימים עד ${dm(D.end)}</div>
+    ${final ? `<div class="muted" style="font-size:13px;line-height:1.6;margin-top:4px">המצב לחוץ - העו"ש צפוי לרדת עד <b class="num" style="color:var(--red)">${sfmt(low)}</b>. כל יום שעומדים במותר מקטין את המינוס. לחיצה על 💡 בקטגוריה - איך לחסוך בה.</div>` : ''}
     <div style="background:var(--card2);border-radius:14px;padding:10px 12px;margin:10px 0">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:10px">
         <div><div style="font-size:12px;color:var(--muted)">היום מותר - בכל הקטגוריות ביחד</div>
@@ -1965,12 +1969,13 @@ function dailyCard(){
       <div style="display:flex;gap:4px;align-items:flex-end;height:46px;margin-top:10px;direction:ltr">${D.days.map(x => { const h = Math.max(x.v / mx * 40, 4), col = x.today ? 'var(--accent)' : x.v <= D.per + 1 ? 'var(--green)' : 'var(--red)';
         return `<div title="${dm(x.d)} · ${fmt(x.v)}" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px"><div style="width:100%;height:${h}px;border-radius:4px 4px 2px 2px;background:${col}"></div><div style="font-size:10.5px;color:${x.today ? 'var(--text)' : 'var(--dim)'}">${+x.d.slice(8)}</div></div>`; }).join('')}</div>
       <div style="font-size:13px;line-height:1.6;margin-top:8px">${ecFeedback(D)}</div></div>
-    ${D.rows.map(r => `<div data-cat="${esc(r.cat)}" style="padding:9px 0;border-top:1px solid var(--line);cursor:pointer">
+    ${D.rows.map((r, i) => `<div data-cat="${esc(r.cat)}" style="padding:9px 0;border-top:1px solid var(--line);cursor:pointer">
       <div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline">
         <b style="font-size:14px">${CATS[r.cat]?.e || ''} ${esc(r.cat)}</b>
         <span style="font-size:13px">היום עד <b class="num" style="color:${r.todayLeft > 0 ? 'var(--green)' : 'var(--red)'}">${fmt(Math.max(r.todayLeft, 0))}</b></span></div>
       ${utilBar(r.spent, r.B)}
-      <div style="font-size:12px;color:var(--muted);margin-top:3px">${r.remain >= 0 ? `נשאר <span class="num">${fmt(r.remain)}</span> עד ${dm(D.end)}` : `<span style="color:var(--red)">חריגה של <span class="num">${fmt(-r.remain)}</span></span>`} · הוצאת <span class="num">${fmt(r.spent)}</span> מתוך <span class="num">${fmt(r.B)}</span></div>
+      <div style="font-size:12px;color:var(--muted);margin-top:3px">${r.remain >= 0 ? `נשאר <span class="num">${fmt(r.remain)}</span> עד ${dm(D.end)}` : `<span style="color:var(--red)">חריגה של <span class="num">${fmt(-r.remain)}</span></span>`} · הוצאת <span class="num">${fmt(r.spent)}</span> מתוך <span class="num">${fmt(r.B)}</span>${final ? ` · <a data-ec="d${i}" style="color:var(--accent2)">💡 איך לחסוך</a>` : ''}</div>
+      ${final ? `<div id="ectd${i}" style="display:none;font-size:12.5px;line-height:1.6;margin-top:6px;background:var(--card2);border-radius:10px;padding:8px 10px">${ecRule(r.cat).tips.map(t => '• ' + esc(t)).join('<br>')}</div>` : ''}
     </div>`).join('')}
   </div>`;
 }
