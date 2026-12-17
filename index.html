@@ -1957,7 +1957,7 @@ function sheetDay(d){
   const today = todayStr(), cur = monthKey(today), B = monthBudgets(cur), set = new Set(Object.keys(B).filter(c => B[c] > 0 && !FIXED_CATS.includes(c)));
   const L = TX.filter(t => t.date === d && isVar(t)).sort((a, b) => a.amount - b.amount);
   const inB = L.filter(t => set.has(t.cat)), out = L.filter(t => !set.has(t.cat)), tot = x => x.reduce((a, t) => a - t.amount, 0);
-  const row = t => `<div class="kv" data-tx="${esc(t.key || '')}"><span>${CATS[t.cat]?.e || ''} ${esc(t.description)}<div class="muted" style="font-size:12px">${esc(t.cat)}${-t.amount >= 400 ? ' · חד-פעמי (לא נספר כחריגה יומית)' : ''}</div></span><b class="num">${fmt(-t.amount)}</b></div>`;
+  const row = t => `<div class="kv" data-tx="${esc(txKey(t))}" style="cursor:pointer"><span>${CATS[t.cat]?.e || ''} ${esc(t.description)}<div class="muted" style="font-size:12px">${esc(t.cat)}${-t.amount >= 400 ? ' · חד-פעמי (לא נספר כחריגה יומית)' : ''}</div></span><b class="num">${fmt(-t.amount)}</b></div>`;
   openSheet(`<h3>📅 ${dayLabel(d)} · <span class="num">${fmt(tot(inB))}</span></h3>
     ${inB.length ? inB.map(row).join('') : '<div class="muted">לא נקלטו הוצאות בקטגוריות של התקציב ביום הזה. אם קנית בדיירקט / במזומן - אפשר להוסיף ידנית.</div>'}
     ${out.length ? `<div style="font-weight:700;margin:12px 0 4px">מחוץ לתקציב היומי · <span class="num">${fmt(tot(out))}</span></div>${out.map(row).join('')}` : ''}`);
