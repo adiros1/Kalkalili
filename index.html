@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.17-e';
+const APP_VERSION = '2026.12.17-f';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -577,7 +577,7 @@ function viewHome(){
     <div style="color:var(--muted);font-size:13.5px;margin:4px 0 12px">צפויה החודש הכנסה רגילה של <span class="num">${fmt(state.regInc?.amount ?? state.plan.income)}</span>, או שמשהו שונה?</div>
     <div class="row2" style="margin:0"><button class="btn" data-act="incnormal">כרגיל ✓</button><button class="btn ghost" data-act="monthinc">שונה החודש</button></div>
   </div>` : ''}
-  ${mk === monthKey(todayStr()) ? ((() => { try { return safeToday() ? '' : safeTodayCard(); } catch (e) { return safeTodayCard(); } })()) + endCycleCard() + endCycleRecapCard() + balanceCard() + coachCard() + milestonesCard() : ''}
+  ${mk === monthKey(todayStr()) ? ((() => { try { return safeToday() ? '' : safeTodayCard(); } catch (e) { return safeTodayCard(); } })()) + dailyCard() + endCycleRecapCard() + balanceCard() + coachCard() + milestonesCard() : ''}
   <div class="card hero">
     <div class="k">הוצאות שעשית ב${HEB_MONTHS[+mk.slice(5) - 1]}${mk === monthKey(todayStr()) ? ' עד היום' : ''}</div>
     <div class="big num">${fmt(exp)}</div>
@@ -1929,6 +1929,52 @@ function ecFeedback(D){
   if (y.v <= D.per + 1) return `✅ אתמול: <b class="num">${fmt(y.v)}</b> מתוך ${fmt(D.per)} - בתוך היעד${D.streak >= 2 ? ` · ${D.streak} ימים ברצף 🔥` : ''}. היום מותר עד <b class="num">${ta}</b>.`;
   return `⚠️ אתמול: <b class="num" style="color:var(--red)">${fmt(y.v)}</b> - ${fmt(y.v - D.per)} מעל היעד. כדי לאזן, היום עד <b class="num">${ta}</b>${D.todayAllow < D.per * .5 ? ' - יום בלי הוצאות יחזיר אותך למסלול 💪' : ''}.`;
 }
+
+// מעקב יומי לכל החודש: לפי התקציב שקבעת לכל קטגוריה - כמה מותר היום, בכלל ובכל קטגוריה
+function dailyData(){
+  const today = todayStr(), cur = monthKey(today), start = cycleStartDate(cur), end = addDays(cycleStartDate(nextMonth(cur)), -1);
+  const B = monthBudgets(cur), cats = Object.keys(B).filter(c => B[c] > 0 && !FIXED_CATS.includes(c));
+  if (!cats.length) return null;
+  const set = new Set(cats), byDay = {}, before = {}, todayC = {};
+  TX.filter(t => isVar(t) && set.has(t.cat) && t.date >= start && t.date <= end).forEach(t => {
+    const v = -t.amount; byDay[t.date] = (byDay[t.date] || 0) + v;
+    if (t.date < today) before[t.cat] = (before[t.cat] || 0) + v; else if (t.date === today) todayC[t.cat] = (todayC[t.cat] || 0) + v; });
+  const left = ddiff(today, end) + 1, len = cycleLen(cur), totalB = cats.reduce((a, c) => a + B[c], 0), per = totalB / len;
+  const rows = cats.map(c => { const allow = Math.max(B[c] - (before[c] || 0), 0) / left, sp = todayC[c] || 0;
+    return {cat: c, B: B[c], spent: (before[c] || 0) + sp, allow, todaySpent: sp, todayLeft: allow - sp, remain: B[c] - (before[c] || 0) - sp}; })
+    .sort((a, b) => b.B - a.B);
+  const todayAllow = rows.reduce((a, r) => a + r.allow, 0), todaySpent = rows.reduce((a, r) => a + r.todaySpent, 0);
+  const days = []; for (let i = 6; i >= -1; i--) { const d = addDays(today, -i); if (d < start || d > end) continue; days.push({d, v: byDay[d] || 0, past: d < today, today: d === today}); }
+  const past = []; for (let d = start; d < today; d = addDays(d, 1)) past.push(byDay[d] || 0);
+  let streak = 0; for (let i = past.length - 1; i >= 0; i--) { if (past[i] <= per + 1) streak++; else break; }
+  const y = past.length ? {v: past[past.length - 1]} : null;
+  return {end, left, per, rows, todayAllow, todaySpent, todayLeft: todayAllow - todaySpent, days, y, streak, good: past.filter(v => v <= per + 1).length, pastN: past.length, totalB};
+}
+function dailyCard(){
+  let D = null; try { D = dailyData(); } catch (e) { return ''; } if (!D) return '';
+  const mx = Math.max(D.per * 2, ...D.days.map(x => x.v), 1);
+  return `<div class="card">
+    <div style="font-weight:800;font-size:16px">📅 מעקב יומי · עוד ${D.left} ימים עד ${dm(D.end)}</div>
+    <div style="background:var(--card2);border-radius:14px;padding:10px 12px;margin:10px 0">
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:10px">
+        <div><div style="font-size:12px;color:var(--muted)">היום מותר - בכל הקטגוריות ביחד</div>
+          <div class="num" style="font-size:28px;font-weight:800;line-height:1.15;color:${D.todayLeft > 0 ? 'var(--green)' : 'var(--red)'}">${fmt(Math.max(D.todayLeft, 0))}</div>
+          <div style="font-size:11.5px;color:var(--dim)">${D.todaySpent ? `הוצאת היום ${fmt(D.todaySpent)} מתוך ${fmt(D.todayAllow)}` : `לפי התקציב שקבעת · בסיס ${fmt(D.per)} ליום`}</div></div>
+        ${D.pastN ? `<div style="text-align:center;flex:none"><div class="num" style="font-weight:800;font-size:18px">${D.good}/${D.pastN}</div><div style="font-size:10.5px;color:var(--muted)">ימים<br>ביעד</div></div>` : ''}
+      </div>
+      <div style="display:flex;gap:4px;align-items:flex-end;height:46px;margin-top:10px;direction:ltr">${D.days.map(x => { const h = Math.max(x.v / mx * 40, 4), col = x.today ? 'var(--accent)' : x.v <= D.per + 1 ? 'var(--green)' : 'var(--red)';
+        return `<div title="${dm(x.d)} · ${fmt(x.v)}" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px"><div style="width:100%;height:${h}px;border-radius:4px 4px 2px 2px;background:${col}"></div><div style="font-size:10.5px;color:${x.today ? 'var(--text)' : 'var(--dim)'}">${+x.d.slice(8)}</div></div>`; }).join('')}</div>
+      <div style="font-size:13px;line-height:1.6;margin-top:8px">${ecFeedback(D)}</div></div>
+    ${D.rows.map(r => `<div data-cat="${esc(r.cat)}" style="padding:9px 0;border-top:1px solid var(--line);cursor:pointer">
+      <div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline">
+        <b style="font-size:14px">${CATS[r.cat]?.e || ''} ${esc(r.cat)}</b>
+        <span style="font-size:13px">היום עד <b class="num" style="color:${r.todayLeft > 0 ? 'var(--green)' : 'var(--red)'}">${fmt(Math.max(r.todayLeft, 0))}</b></span></div>
+      ${utilBar(r.spent, r.B)}
+      <div style="font-size:12px;color:var(--muted);margin-top:3px">${r.remain >= 0 ? `נשאר <span class="num">${fmt(r.remain)}</span> עד ${dm(D.end)}` : `<span style="color:var(--red)">חריגה של <span class="num">${fmt(-r.remain)}</span></span>`} · הוצאת <span class="num">${fmt(r.spent)}</span> מתוך <span class="num">${fmt(r.B)}</span></div>
+    </div>`).join('')}
+  </div>`;
+}
+
 function endCycleData(){
   const today = todayStr(), cur = monthKey(today), start = cycleStartDate(cur), end = addDays(cycleStartDate(nextMonth(cur)), -1);
   const daysLeft = ddiff(today, end) + 1, daysGone = Math.max(ddiff(start, today) + 1, 1);
