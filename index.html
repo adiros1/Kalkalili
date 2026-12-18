@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.17-n';
+const APP_VERSION = '2026.12.18-a';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1934,12 +1934,14 @@ function ecFeedback(D){
 // קטגוריה שקונים בה כמעט כל יום (סופר, דלק, עישונים...) - מקבלת גם "היום עד"
 const isDailyCat = c => /סופר|דלק|תחבור|עישו|סיגר|קסמים|קפה|מכולת/.test(c) || TX.filter(t => t.cat === c && t.amount < 0 && t.date >= addDays(todayStr(), -30)).length >= 10;
 // מעקב יומי לכל החודש: "היום מותר" = כל מה שנשאר בכל הקטגוריות / הימים שנשארו. הצבע של כל יום - לפי הקצב מתחילת החודש, לא לפי היום הבודד
+// תשלום 2 ואילך של עסקת תשלומים = קנייה מהעבר, לא הוצאה של היום
+const laterInstallment = t => { const m = String(t.memo || '').match(/(\d+)\s*מתוך\s*(\d+)/); return !!m && +m[1] > 1; };
 function dailyData(){
   const today = todayStr(), cur = monthKey(today), start = cycleStartDate(cur), end = addDays(cycleStartDate(nextMonth(cur)), -1);
   const B = monthBudgets(cur), cats = Object.keys(B).filter(c => B[c] > 0 && !FIXED_CATS.includes(c));
   if (!cats.length) return null;
   const set = new Set(cats), len = cycleLen(cur), byDay = {}, before = {}, todayC = {}, big = [];
-  TX.filter(t => isVar(t) && set.has(t.cat) && t.date >= start && t.date <= end).forEach(t => {
+  TX.filter(t => isVar(t) && set.has(t.cat) && t.date >= start && t.date <= end && !laterInstallment(t)).forEach(t => {
     const v = -t.amount, bulk = isBulk(t, B[t.cat] / len);
     if (bulk) big.push(t); else byDay[t.date] = (byDay[t.date] || 0) + v;
     if (t.date < today) before[t.cat] = (before[t.cat] || 0) + v; else if (t.date === today) { if (!bulk) todayC[t.cat] = (todayC[t.cat] || 0) + v; before[t.cat] = (before[t.cat] || 0) + (bulk ? v : 0); } });
@@ -1969,12 +1971,14 @@ function dailyFeedback(D){
 }
 function sheetDay(d){
   const today = todayStr(), cur = monthKey(today), B = monthBudgets(cur), set = new Set(Object.keys(B).filter(c => B[c] > 0 && !FIXED_CATS.includes(c)));
-  const L = TX.filter(t => t.date === d && isVar(t)).sort((a, b) => a.amount - b.amount);
+  const inst = TX.filter(t => t.date === d && isVar(t) && laterInstallment(t));
+  const L = TX.filter(t => t.date === d && isVar(t) && !laterInstallment(t)).sort((a, b) => a.amount - b.amount);
   const inB = L.filter(t => set.has(t.cat)), out = L.filter(t => !set.has(t.cat)), tot = x => x.reduce((a, t) => a - t.amount, 0);
   const row = t => `<div class="kv" data-tx="${esc(txKey(t))}" style="cursor:pointer"><span>${CATS[t.cat]?.e || ''} ${esc(t.description)}<div class="muted" style="font-size:12px">${esc(t.cat)}${isBulk(t, (B[t.cat] || 0) / cycleLen(cur)) ? ' · 📦 קנייה מרוכזת (לא נספרת כחריגה יומית)' : ''}</div></span><b class="num">${fmt(-t.amount)}</b></div>`;
   openSheet(`<h3>📅 ${dayLabel(d)} · <span class="num">${fmt(tot(inB))}</span></h3>
     ${inB.length ? inB.map(row).join('') : '<div class="muted">לא נקלטו הוצאות בקטגוריות של התקציב ביום הזה. אם קנית בדיירקט / במזומן - אפשר להוסיף ידנית.</div>'}
-    ${out.length ? `<div style="font-weight:700;margin:12px 0 4px">מחוץ לתקציב היומי · <span class="num">${fmt(tot(out))}</span></div>${out.map(row).join('')}` : ''}`);
+    ${out.length ? `<div style="font-weight:700;margin:12px 0 4px">מחוץ לתקציב היומי · <span class="num">${fmt(tot(out))}</span></div>${out.map(row).join('')}` : ''}
+    ${inst.length ? `<div style="font-weight:700;margin:12px 0 4px">תשלומים על קניות מהעבר · <span class="num">${fmt(tot(inst))}</span></div><div class="muted" style="font-size:12px;margin-bottom:4px">לא נספרים כהוצאה של היום</div>${inst.map(row).join('')}` : ''}`);
 }
 function dailyCard(){
   let D = null; try { D = dailyData(); } catch (e) { return ''; } if (!D) return '';
