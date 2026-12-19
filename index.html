@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.18-a';
+const APP_VERSION = '2026.12.19-a';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -299,7 +299,12 @@ function categorize(t){
 // אותו תשלום שחברת האשראי מחזירה פעמיים (למשל תשלום אחרון בעסקת תשלומים: 477.27 וגם 477.26) - נשאר אחד
 function dedupeTx(L){
   const seen = new Set();
-  return (L || []).filter(t => { if (!t.id || !t.memo) return true; const k = [t.account, t.id, t.date, t.memo].join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
+  L = (L || []).filter(t => { if (!t.id || !t.memo) return true; const k = [t.account, t.id, t.date, t.memo].join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
+  // עסקה "בקליטה" שכבר הגיעה גם כסופית (חברת האשראי ממשיכה להחזיר את שתיהן, לפעמים עם שם עסק קצת שונה) - נשארת רק הסופית
+  const norm = d => String(d || '').toUpperCase().replace(/[^A-Zא-ת0-9]/g, '');
+  const done = L.filter(t => t.status !== 'pending');
+  return L.filter(p => p.status !== 'pending' || !done.some(t => t.account === p.account && Math.abs(t.amount - p.amount) < 0.01 && Math.abs(new Date(t.date) - new Date(p.date)) <= 4 * 864e5
+    && (norm(t.description).startsWith(norm(p.description).slice(0, 8)) || norm(p.description).startsWith(norm(t.description).slice(0, 8)))));
 }
 // ---------- עיבוד נתונים ----------
 // כרטיס דיירקט: הבנק רושם "דירקט" מיד, אבל חברת האשראי מציגה את העסקה (עם שם העסק) רק אחרי יום-יומיים.
