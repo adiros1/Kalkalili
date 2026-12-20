@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.19-a';
+const APP_VERSION = '2026.12.20-a';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1876,6 +1876,9 @@ function varLeft(){
   return {cur, B, spent, cats, budget, used, left: budget - used};
 }
 function safeToday(){
+  // מספר אחד בכל האפליקציה: אותו חישוב של "מעקב יומי" (לפי התקציב לכל קטגוריה, בלי תשלומים ישנים וקניות מרוכזות)
+  try { const D = dailyData(); if (D) { const left = D.rows.reduce((a, r) => a + r.remain, 0);
+    return {perDay: D.todayAllow, todayLeft: D.todayLeft, spentToday: D.todaySpent, daysLeft: D.left, left, budget: D.totalB, end: D.end}; } } catch (e) {}
   const today = todayStr(), V = varLeft(); if (!V.budget) return null;
   const end = addDays(cycleStartDate(nextMonth(V.cur)), -1);
   const daysLeft = Math.max(Math.round((new Date(end) - new Date(today)) / 864e5) + 1, 1);
