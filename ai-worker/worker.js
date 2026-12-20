@@ -17,7 +17,12 @@ export default {
   }
 };
 /* ---------- deals (Kalkalili smart shopping) ---------- */
-const DEALS_SYS = `You are a careful shopping-deals researcher for a shopper in Israel. Use web search to find where the requested item can be bought NOW at the lowest real price, from stores that ship to Israel or have Israeli branches (e.g. KSP, Ivory, Bug, Zap listings, Shufersal Online, Terminal X, Factory 54, Nike/Adidas IL, Amazon/AliExpress only if they ship to Israel with known shipping).
+const DEALS_SYS = `You are a careful shopping-deals researcher for a shopper in Israel. Use web search to find where the requested item can be bought NOW at the lowest real price, from stores that ship to Israel or have Israeli branches.
+How to search (use several different searches, not one):
+- Search in Hebrew AND in English, with the exact model, and add words like "מבצע", "אאוטלט", "sale", "outlet", "הנחה".
+- Always also check Israeli sports/fashion stores and outlets, e.g. arba4.co.il, shoesonline.co.il, Terminal X, Factory 54, Mega Sport, Foot Locker IL, the brand's Israeli site, KSP, Ivory, Bug, Zap listings; Amazon/AliExpress only if they ship to Israel with known shipping.
+- If the shopper lists stores they trust, check each of them specifically (site: search).
+- If the shopper already found a price, try hard to beat it; if you can't, say so in "advice".
 Rules:
 - Prefer the exact model/size the user gave. If the description is vague, pick the most likely common variant and say so in "assumption".
 - Only report prices you actually saw in search results or pages; never invent prices, stores or links. Prices in ILS (convert from USD/EUR only if needed and say "~").
@@ -31,6 +36,7 @@ async function deals(req, env) {
   if (env.APP_KEY && req.headers.get('X-App-Key') !== env.APP_KEY) return json({ error: 'מפתח השרת לא נכון' }, 401);
   let b; try { b = await req.json(); } catch { return json({ error: 'bad json' }, 400); }
   const item = String(b.item || '').slice(0, 120).trim(), details = String(b.details || '').slice(0, 300), target = +b.target || 0, id = String(b.id || '').slice(0, 40);
+  const stores = (Array.isArray(b.stores) ? b.stores : []).map(x => String(x).slice(0, 60)).slice(0, 12), found = b.found && +b.found.price > 0 ? {store: String(b.found.store || '').slice(0, 60), price: Math.round(+b.found.price)} : null;
   if (!item) return json({ error: 'אין מוצר' }, 400);
   const limit = +env.DEALS_LIMIT || 15; let key = null, used = 0;
   if (env.LIMITS) {
@@ -38,13 +44,13 @@ async function deals(req, env) {
     used = +(await env.LIMITS.get(key)) || 0;
     if (used >= limit) return json({ error: `הגעת ל-${limit} חיפושים היום. נמשיך מחר` }, 429);
   }
-  const ask = `מוצר: ${item}${details ? `\nפרטים: ${details}` : ''}${target ? `\nמחיר יעד של הקונה: ${target} ש"ח` : ''}`;
+  const ask = `מוצר: ${item}${details ? `\nפרטים: ${details}` : ''}${target ? `\nמחיר יעד של הקונה: ${target} ש"ח` : ''}${stores.length ? `\nחנויות שהקונה סומך עליהן (לבדוק כל אחת): ${stores.join(', ')}` : ''}${found ? `\nהקונה כבר מצא: ${found.price} ש"ח ב-${found.store} - נסה למצוא זול יותר` : ''}`;
   let messages = [{ role: 'user', content: ask }], out = {}, text = '';
   for (let turn = 0; turn < 3; turn++) {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST',
       headers: { 'x-api-key': apiKey(env), 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: env.MODEL || 'claude-haiku-5-5', max_tokens: 3000, system: DEALS_SYS, messages,
-        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 6 }] }) });
+      body: JSON.stringify({ model: env.MODEL || 'claude-haiku-5-5', max_tokens: 4000, system: DEALS_SYS, messages,
+        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 10 }] }) });
     out = await r.json().catch(() => ({}));
     if (!r.ok) return json({ error: 'החיפוש לא זמין כרגע', detail: out.error && out.error.message }, 502);
     text = (out.content || []).filter(x => x.type === 'text').map(x => x.text).join('\n');

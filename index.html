@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.20-a';
+const APP_VERSION = '2026.12.20-b';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -3424,7 +3424,7 @@ function viewSetup(){
 
 // ---------- צרכנות חכמה: רשימת קניות חד-פעמיות + חיפוש מבצעים ----------
 const DEALS_URL = 'https://kalkalili-ai.adirbaum1.workers.dev/deals';
-const shopGet = () => Object.assign({items: [], bought: []}, LS.get('shop', {}));
+const shopGet = () => Object.assign({items: [], bought: [], stores: []}, LS.get('shop', {}));
 const shopSave = x => LS.set('shop', x);
 const devId = () => { let v = LS.get('devId', ''); if (!v) { v = 'k' + Math.random().toString(36).slice(2, 12); LS.set('devId', v); } return v; };
 // האם אפשר לעמוד בזה עכשיו - לפי התחזית של העו"ש
@@ -3439,7 +3439,7 @@ function shopAfford(price){
 }
 function viewShop(){
   const S = shopGet(), when = {week: 'השבוע', month: 'החודש', later: 'לא דחוף'};
-  const best = it => (it.res?.offers || [])[0];
+  const best = it => { const o = (it.res?.offers || [])[0], f = it.found; if (f && (!o || f.price <= o.price)) return {...f, mine: true}; return o; };
   const items = S.items.slice().sort((a, b) => ({week: 0, month: 1, later: 2}[a.when] ?? 1) - ({week: 0, month: 1, later: 2}[b.when] ?? 1));
   const totalBest = items.reduce((x, it) => x + (best(it)?.price || it.target || 0), 0);
   return `
@@ -3455,7 +3455,7 @@ function viewShop(){
       ${it.details ? `<div class="muted" style="font-size:12.5px">${esc(it.details)}</div>` : ''}
       <div style="display:flex;gap:10px;margin:10px 0">
         <div class="stat" style="flex:1"><div class="muted">היעד שלך</div><b class="num">${it.target ? fmt(it.target) : '—'}</b></div>
-        <div class="stat" style="flex:1"><div class="muted">הכי זול שנמצא</div><b class="num" style="color:${under ? 'var(--green)' : 'var(--text)'}">${b ? fmt(b.price) : '—'}</b><div class="muted" style="font-size:11.5px">${b ? esc(b.store) : it.res ? 'לא נמצא' : 'עוד לא חיפשנו'}</div></div>
+        <div class="stat" style="flex:1"><div class="muted">הכי זול שנמצא</div><b class="num" style="color:${under ? 'var(--green)' : 'var(--text)'}">${b ? fmt(b.price) : '—'}</b><div class="muted" style="font-size:11.5px">${b ? esc(b.store) + (b.mine ? ' · מצאת' : '') : it.res ? 'לא נמצא' : 'עוד לא חיפשנו'}</div></div>
         ${it.res?.market?.typical ? `<div class="stat" style="flex:1"><div class="muted">מחיר שוק</div><b class="num">${fmt(it.res.market.typical)}</b>${b && b.price < it.res.market.typical ? `<div style="font-size:11.5px;color:var(--green)">חיסכון ${Math.round((1 - b.price / it.res.market.typical) * 100)}%</div>` : ''}</div>` : ''}
       </div>
       ${under ? `<div class="pill good" style="white-space:normal;margin-bottom:6px">🎯 נמצא מתחת ליעד שלך!</div>` : ''}
@@ -3465,9 +3465,10 @@ function viewShop(){
         <button class="btn ${it.res ? 'ghost' : ''}" data-shop="search" data-id="${it.id}">${it.res ? '🔄 חפש שוב' : '🔍 חפש מבצעים'}</button>
         ${it.res ? `<button class="btn ghost" data-shop="res" data-id="${it.id}">כל ההצעות ›</button>` : `<button class="btn ghost" data-shop="edit" data-id="${it.id}">✏️ עריכה</button>`}
       </div>
-      <div style="display:flex;gap:14px;margin-top:8px;font-size:12.5px"><a data-shop="bought" data-id="${it.id}">✅ קניתי</a>${it.res ? `<a data-shop="edit" data-id="${it.id}">✏️ עריכה</a>` : ''}<a data-shop="del" data-id="${it.id}" style="color:var(--red)">🗑️ מחק</a></div>
+      <div style="display:flex;gap:14px;margin-top:8px;font-size:12.5px;flex-wrap:wrap"><a data-shop="bought" data-id="${it.id}">✅ קניתי</a><a data-shop="found" data-id="${it.id}">💡 מצאתי זול יותר</a>${it.res ? `<a data-shop="edit" data-id="${it.id}">✏️ עריכה</a>` : ''}<a data-shop="del" data-id="${it.id}" style="color:var(--red)">🗑️ מחק</a></div>
     </div>`; }).join('')}
   ${S.bought.length ? `<div class="card"><h3>✅ נקנו לאחרונה</h3>${S.bought.slice(-6).reverse().map(x => `<div class="kv"><span>${esc(x.name)}<div class="muted" style="font-size:12px">${dm(x.date)}${x.saved > 0 ? ` · חסכת ${fmt(x.saved)} ממחיר השוק` : ''}</div></span><b class="num">${x.price ? fmt(x.price) : ''}</b></div>`).join('')}</div>` : ''}
+  ${S.stores.length ? `<div class="muted" style="font-size:12px;margin:4px 2px">🏬 חנויות שנבדקות תמיד: ${S.stores.map(esc).join(' · ')}</div>` : ''}
   <div class="muted" style="font-size:12px;margin:4px 2px 16px;line-height:1.6">🔎 החיפוש נעשה ב-AI עם חיפוש ברשת, לפי הדגם שכתבת. ככל שתפרט יותר (דגם, מידה, צבע) - ההשוואה מדויקת יותר. מחירים משתנים - תמיד לוודא באתר לפני הקנייה.</div>`;
 }
 function sheetShopItem(id){
@@ -3487,6 +3488,7 @@ function sheetShopRes(id){
   openSheet(`<h3>🔍 ${esc(it.name)}</h3>
     ${r.assumption ? `<div class="muted" style="font-size:12.5px;margin-bottom:6px">הנחה: ${esc(r.assumption)}</div>` : ''}
     ${r.market?.typical ? `<div class="kv"><span>מחיר שוק טיפוסי</span><b class="num">${fmt(r.market.typical)}</b></div><div class="muted" style="font-size:12px;margin:-4px 0 8px">טווח: ${fmt(r.market.low || r.market.typical)} - ${fmt(r.market.high || r.market.typical)}</div>` : ''}
+    ${it.found ? `<div class="kv" style="background:rgba(52,211,153,.08);border-radius:10px;padding:6px 8px"><span>💡 מצאת בעצמך: ${it.found.url ? `<a href="${esc(it.found.url)}" target="_blank" rel="noopener">${esc(it.found.store)} ↗</a>` : esc(it.found.store)}${(r.offers || [])[0] && it.found.price <= r.offers[0].price ? '<div style="font-size:12px;color:var(--green)">זול יותר ממה שהחיפוש מצא 👏</div>' : ''}</span><b class="num">${fmt(it.found.price)}</b></div>` : ''}
     ${(r.offers || []).map((o, i) => `<div class="kv"><span>${i === 0 ? '🏆 ' : ''}${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.store)} ↗</a>` : esc(o.store)}${o.note ? `<div class="muted" style="font-size:12px">${esc(o.note)}</div>` : ''}</span><b class="num">${fmt(o.price)}</b></div>`).join('') || '<div class="muted">לא נמצאו הצעות עם מחיר ברור.</div>'}
     ${r.advice ? `<div class="pill" style="white-space:normal;margin-top:10px">💡 ${esc(r.advice)}</div>` : ''}
     <div class="muted" style="font-size:11.5px;margin-top:10px">נבדק ${timeAgo(r.at)} · מחירים ומלאי משתנים - לוודא באתר.</div>`);
@@ -3497,7 +3499,7 @@ async function shopSearch(id){
   try {
     const key = LS.get('aiKey', '');
     const r = await fetch(DEALS_URL, {method: 'POST', headers: {'Content-Type': 'application/json', ...(key ? {'X-App-Key': key} : {})},
-      body: JSON.stringify({id: devId(), item: it.name, details: it.details, target: it.target})});
+      body: JSON.stringify({id: devId(), item: it.name, details: it.details, target: it.target, stores: S.stores || [], found: it.found || null})});
     const o = await r.json().catch(() => ({}));
     if (r.status === 401) { const k = prompt('השרת מבקש מפתח (ה-APP_KEY שהגדרת ב-GitHub):'); if (k) { LS.set('aiKey', k.trim()); return shopSearch(id); } return; }
     if (r.status === 404 || r.status === 405) { toast('שרת החיפוש עוד לא הופעל'); return; }
@@ -3522,6 +3524,18 @@ function shopClick(d){
     else S.items.push({id: 'w' + Date.now().toString(36), ...x, added: todayStr()});
     shopSave(S); hideSheet(); render(); return true;
   }
+  if (d.shop === 'found') { const it = S.items.find(i => i.id === id); if (!it) return true;
+    openSheet(`<h3>💡 מצאתי זול יותר · ${esc(it.name)}</h3>
+      <div class="field"><label>איפה (שם החנות או האתר)</label><input id="fdStore" value="${esc(it.found?.store || '')}" placeholder="למשל: arba4.co.il"></div>
+      <div class="field"><label>מחיר (₪)</label><input id="fdPrice" type="number" inputmode="decimal" value="${it.found?.price || ''}"></div>
+      <div class="field"><label>קישור (לא חובה)</label><input id="fdUrl" value="${esc(it.found?.url || '')}" placeholder="https://..."></div>
+      <div class="muted" style="font-size:12px;margin-bottom:10px">החנות תישמר ותיבדק בכל חיפוש הבא - גם למוצרים אחרים.</div>
+      <button class="btn" data-shop="foundsave" data-id="${it.id}">שמור</button>`); return true; }
+  if (d.shop === 'foundsave') { const it = S.items.find(i => i.id === id); const store = $('fdStore').value.trim(), price = +$('fdPrice').value || 0, url = $('fdUrl').value.trim();
+    if (!it || !store || !price) { toast('צריך חנות ומחיר'); return true; }
+    it.found = {store, price: Math.round(price), url: /^https?:\/\//.test(url) ? url : '', note: 'מצאת בעצמך', at: new Date().toISOString()};
+    const host = (url.match(/^https?:\/\/(?:www\.)?([^\/]+)/) || [])[1] || store; if (!S.stores.includes(host)) S.stores.push(host); S.stores = S.stores.slice(-12);
+    shopSave(S); hideSheet(); render(); toast('✅ נשמר - החנות תיבדק בחיפושים הבאים'); return true; }
   if (d.shop === 'del') { if (!confirm('למחוק מהרשימה?')) return true; S.items = S.items.filter(i => i.id !== id); shopSave(S); render(); return true; }
   if (d.shop === 'bought') {
     const it = S.items.find(i => i.id === id); if (!it) return true;
