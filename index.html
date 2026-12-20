@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.20-b';
+const APP_VERSION = '2026.12.20-c';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -3467,7 +3467,7 @@ function viewShop(){
       </div>
       <div style="display:flex;gap:14px;margin-top:8px;font-size:12.5px;flex-wrap:wrap"><a data-shop="bought" data-id="${it.id}">✅ קניתי</a><a data-shop="found" data-id="${it.id}">💡 מצאתי זול יותר</a>${it.res ? `<a data-shop="edit" data-id="${it.id}">✏️ עריכה</a>` : ''}<a data-shop="del" data-id="${it.id}" style="color:var(--red)">🗑️ מחק</a></div>
     </div>`; }).join('')}
-  ${S.bought.length ? `<div class="card"><h3>✅ נקנו לאחרונה</h3>${S.bought.slice(-6).reverse().map(x => `<div class="kv"><span>${esc(x.name)}<div class="muted" style="font-size:12px">${dm(x.date)}${x.saved > 0 ? ` · חסכת ${fmt(x.saved)} ממחיר השוק` : ''}</div></span><b class="num">${x.price ? fmt(x.price) : ''}</b></div>`).join('')}</div>` : ''}
+  ${S.bought.length ? `<div class="card"><h3>✅ נקנו לאחרונה</h3>${S.bought.map((x, i) => ({x, i})).slice(-8).reverse().map(({x, i}) => `<div class="kv" data-shop="bview" data-id="${i}" style="cursor:pointer"><span>${esc(x.name)}<div class="muted" style="font-size:12px">${dm(x.date)}${x.store ? ' · ' + esc(x.store) : ''}${x.saved > 0 ? ` · חסכת ${fmt(x.saved)}` : ''}</div></span><b class="num">${x.price ? fmt(x.price) : ''} ‹</b></div>`).join('')}</div>` : ''}
   ${S.stores.length ? `<div class="muted" style="font-size:12px;margin:4px 2px">🏬 חנויות שנבדקות תמיד: ${S.stores.map(esc).join(' · ')}</div>` : ''}
   <div class="muted" style="font-size:12px;margin:4px 2px 16px;line-height:1.6">🔎 החיפוש נעשה ב-AI עם חיפוש ברשת, לפי הדגם שכתבת. ככל שתפרט יותר (דגם, מידה, צבע) - ההשוואה מדויקת יותר. מחירים משתנים - תמיד לוודא באתר לפני הקנייה.</div>`;
 }
@@ -3481,6 +3481,21 @@ function sheetShopItem(id){
       <div class="field" style="flex:1"><label>עד מתי</label><select id="shWhen">${[['week', 'השבוע'], ['month', 'החודש'], ['later', 'לא דחוף']].map(([k, l]) => `<option value="${k}" ${it.when === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     </div>
     <button class="btn" data-shop="save" data-id="${id || ''}">שמור</button>`);
+}
+function sheetBought(x, id){
+  const isNew = String(id).startsWith('new:'), r = x.res;
+  openSheet(`<h3>${isNew ? '✅ קניתי' : '🛍️ ' + esc(x.name)}</h3>
+    ${!isNew && x.saved > 0 ? `<div class="pill good" style="margin-bottom:10px">חסכת ${fmt(x.saved)} ממחיר השוק (${fmt(r?.market?.typical || 0)})</div>` : ''}
+    <div class="field"><label>מה</label><input id="bName" value="${esc(x.name || '')}"></div>
+    <div style="display:flex;gap:10px">
+      <div class="field" style="flex:1"><label>כמה שילמת (₪)</label><input id="bPrice" type="number" inputmode="decimal" value="${x.price || ''}"></div>
+      <div class="field" style="flex:1"><label>מתי</label><input id="bDate" type="date" value="${esc(x.date || todayStr())}"></div></div>
+    <div class="field"><label>איפה קנית (חנות / אתר)</label><input id="bStore" value="${esc(x.store || '')}" placeholder="למשל: arba4.co.il"></div>
+    <div class="field"><label>קישור (לא חובה)</label><input id="bUrl" value="${esc(x.url || '')}" placeholder="https://..."></div>
+    ${x.url ? `<div style="margin:-4px 0 10px;font-size:13px"><a href="${esc(x.url)}" target="_blank" rel="noopener">פתח את הקישור ↗</a></div>` : ''}
+    <button class="btn" data-shop="bsave" data-id="${esc(String(id))}">שמור</button>
+    ${!isNew ? `<button class="btn ghost" data-shop="bdel" data-id="${esc(String(id))}" style="margin-top:8px;color:var(--red)">🗑️ מחק</button>` : ''}
+    ${r?.offers?.length ? `<div style="font-weight:700;margin:16px 0 4px">מה החיפוש מצא אז</div>${r.offers.map(o => `<div class="kv"><span>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.store)} ↗</a>` : esc(o.store)}</span><b class="num">${fmt(o.price)}</b></div>`).join('')}` : ''}`);
 }
 function sheetShopRes(id){
   const it = shopGet().items.find(x => x.id === id); if (!it?.res) return;
@@ -3537,12 +3552,19 @@ function shopClick(d){
     const host = (url.match(/^https?:\/\/(?:www\.)?([^\/]+)/) || [])[1] || store; if (!S.stores.includes(host)) S.stores.push(host); S.stores = S.stores.slice(-12);
     shopSave(S); hideSheet(); render(); toast('✅ נשמר - החנות תיבדק בחיפושים הבאים'); return true; }
   if (d.shop === 'del') { if (!confirm('למחוק מהרשימה?')) return true; S.items = S.items.filter(i => i.id !== id); shopSave(S); render(); return true; }
-  if (d.shop === 'bought') {
-    const it = S.items.find(i => i.id === id); if (!it) return true;
-    const p = +prompt('כמה שילמת? (לא חובה)', it.res?.offers?.[0]?.price || '') || 0;
-    S.bought.push({name: it.name, price: p, date: todayStr(), saved: p && it.res?.market?.typical ? Math.round(it.res.market.typical - p) : 0});
-    S.items = S.items.filter(i => i.id !== id); shopSave(S); render(); toast('✅ סומן כנקנה'); return true;
-  }
+  if (d.shop === 'bought') { const it = S.items.find(i => i.id === id); if (!it) return true;
+    const o = (it.res?.offers || [])[0], b = it.found && (!o || it.found.price <= o.price) ? it.found : o;
+    sheetBought({name: it.name, price: b?.price || '', store: b?.store || '', url: b?.url || '', date: todayStr()}, 'new:' + id); return true; }
+  if (d.shop === 'bview') { const x = S.bought[+id]; if (x) sheetBought(x, String(id)); return true; }
+  if (d.shop === 'bsave') { const x = {name: $('bName').value.trim(), price: Math.round(+$('bPrice').value || 0), store: $('bStore').value.trim(), url: $('bUrl').value.trim(), date: $('bDate').value || todayStr()};
+    if (!x.name) { toast('מה קנית?'); return true; }
+    if (!/^https?:\/\//.test(x.url)) x.url = '';
+    if (String(id).startsWith('new:')) { const it = S.items.find(i => i.id === id.slice(4)); if (!it) return true;
+      x.res = it.res || null; x.found = it.found || null; S.items = S.items.filter(i => i.id !== it.id); S.bought.push(x); }
+    else { const old = S.bought[+id]; if (!old) return true; Object.assign(old, x); }
+    const y = String(id).startsWith('new:') ? x : S.bought[+id]; y.saved = y.price && y.res?.market?.typical ? Math.round(y.res.market.typical - y.price) : 0;
+    shopSave(S); hideSheet(); render(); toast('✅ נשמר'); return true; }
+  if (d.shop === 'bdel') { if (!confirm('למחוק מהרשימה?')) return true; S.bought.splice(+id, 1); shopSave(S); hideSheet(); render(); return true; }
   return true;
 }
 
