@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.20-c';
+const APP_VERSION = '2026.12.20-d';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -3562,6 +3562,7 @@ function shopClick(d){
     if (String(id).startsWith('new:')) { const it = S.items.find(i => i.id === id.slice(4)); if (!it) return true;
       x.res = it.res || null; x.found = it.found || null; S.items = S.items.filter(i => i.id !== it.id); S.bought.push(x); }
     else { const old = S.bought[+id]; if (!old) return true; Object.assign(old, x); }
+    if (x.store || x.url) { const host = (x.url.match(/^https?:\/\/(?:www\.)?([^\/]+)/) || [])[1] || x.store; if (host && !S.stores.includes(host)) { S.stores.push(host); S.stores = S.stores.slice(-12); } }
     const y = String(id).startsWith('new:') ? x : S.bought[+id]; y.saved = y.price && y.res?.market?.typical ? Math.round(y.res.market.typical - y.price) : 0;
     shopSave(S); hideSheet(); render(); toast('✅ נשמר'); return true; }
   if (d.shop === 'bdel') { if (!confirm('למחוק מהרשימה?')) return true; S.bought.splice(+id, 1); shopSave(S); hideSheet(); render(); return true; }
