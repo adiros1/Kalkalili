@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.21-b';
+const APP_VERSION = '2026.12.21-c';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -3435,6 +3435,16 @@ function viewSetup(){
 const DEALS_URL = 'https://kalkalili-ai.adirbaum1.workers.dev/deals';
 const shopGet = () => Object.assign({items: [], bought: [], stores: []}, LS.get('shop', {}));
 const shopSave = x => LS.set('shop', x);
+// סוגי מוצרים - כל חנות שמורה משויכת לסוגים, והחיפוש בודק רק חנויות שמתאימות למוצר
+const SHOP_KINDS = [['wear', '👟 ביגוד ונעליים'], ['elec', '📺 אלקטרוניקה'], ['home', '🏠 בית וריהוט'], ['sport', '⚽ ספורט ופנאי'], ['other', '🎁 כללי']];
+const kindLabel = k => (SHOP_KINDS.find(x => x[0] === k) || SHOP_KINDS[4])[1];
+const guessKind = n => /נעל|סניקר|חולצ|מכנס|ג'ינס|שמל|מעיל|ז'קט|בגד|גרב|כובע|תיק/.test(n) ? 'wear' : /טלוויז|טלויז|מסך|טלפון|אייפון|סמסונג|מחשב|לפטופ|אוזני|רמקול|שעון חכם|קונסול|פלייסטיישן|מצלמ|טאבלט|אייפד/.test(n) ? 'elec'
+  : /ספה|מיטה|מזרן|שולחן|כיסא|ארון|מקרר|תנור|מכונת כביסה|מייבש|שואב|מיקרו|כלי|סיר|מצעים|מגבת/.test(n) ? 'home' : /אופני|קורקינט|אוהל|משקולות|הליכון|כדור|יוגה/.test(n) ? 'sport' : 'other';
+// חנויות שמורות: {host, kinds:[...]} (פורמט ישן - מחרוזת - נחשב "כללי")
+const shopStores = S => (S.stores || []).map(x => typeof x === 'string' ? {host: x, kinds: ['other']} : x);
+function addStore(S, host, kind){ host = String(host || '').trim(); if (!host) return; const L = shopStores(S), ex = L.find(x => x.host.toLowerCase() === host.toLowerCase());
+  if (ex) { if (kind && !ex.kinds.includes(kind)) ex.kinds.push(kind); } else L.push({host, kinds: [kind || 'other']}); S.stores = L.slice(-20); }
+const hostOf = (url, fallback) => (String(url || '').match(/^https?:\/\/(?:www\.)?([^\/?#]+)/) || [])[1] || String(fallback || '').trim();
 const devId = () => { let v = LS.get('devId', ''); if (!v) { v = 'k' + Math.random().toString(36).slice(2, 12); LS.set('devId', v); } return v; };
 // האם אפשר לעמוד בזה עכשיו - לפי התחזית של העו"ש
 function shopAfford(price){
@@ -3477,7 +3487,10 @@ function viewShop(){
       <div style="display:flex;gap:14px;margin-top:8px;font-size:12.5px;flex-wrap:wrap"><a data-shop="bought" data-id="${it.id}">✅ קניתי</a><a data-shop="found" data-id="${it.id}">💡 מצאתי זול יותר</a>${it.res ? `<a data-shop="edit" data-id="${it.id}">✏️ עריכה</a>` : ''}<a data-shop="del" data-id="${it.id}" style="color:var(--red)">🗑️ מחק</a></div>
     </div>`; }).join('')}
   ${S.bought.length ? `<div class="card"><h3>✅ נקנו לאחרונה</h3>${S.bought.map((x, i) => ({x, i})).slice(-8).reverse().map(({x, i}) => `<div class="kv" data-shop="bview" data-id="${i}" style="cursor:pointer"><span>${esc(x.name)}<div class="muted" style="font-size:12px">${dm(x.date)}${x.store ? ' · ' + esc(x.store) : ''}${x.saved > 0 ? ` · חסכת ${fmt(x.saved)}` : ''}</div></span><b class="num">${x.price ? fmt(x.price) : ''} ‹</b></div>`).join('')}</div>` : ''}
-  ${S.stores.length ? `<div class="muted" style="font-size:12px;margin:4px 2px">🏬 חנויות שנבדקות תמיד: ${S.stores.map(esc).join(' · ')}</div>` : ''}
+  <div class="card"><h3>🏬 חנויות שנבדקות תמיד</h3>
+    <div class="muted" style="font-size:12px;margin:-4px 0 6px">כל חנות נבדקת רק למוצרים מהסוג שלה (טלוויזיה לא תחפש באתר נעליים)</div>
+    ${shopStores(S).map((x, i) => `<div class="kv"><span>${esc(x.host)}<div style="font-size:12px;color:var(--muted)">${x.kinds.map(kindLabel).join(' · ')} · <a data-shop="stedit" data-id="${i}">שנה סוג</a></div></span><a data-shop="stdel" data-id="${i}" style="color:var(--red);font-size:18px;padding:0 6px">✕</a></div>`).join('') || '<div class="muted" style="font-size:13px">עוד אין חנויות</div>'}
+    <button class="btn ghost" data-shop="stadd" style="margin-top:8px">➕ הוסף חנות</button></div>
   <div class="muted" style="font-size:12px;margin:4px 2px 16px;line-height:1.6">🔎 החיפוש נעשה ב-AI עם חיפוש ברשת, לפי הדגם שכתבת. ככל שתפרט יותר (דגם, מידה, צבע) - ההשוואה מדויקת יותר. מחירים משתנים - תמיד לוודא באתר לפני הקנייה.</div>`;
 }
 function sheetShopItem(id){
@@ -3487,6 +3500,7 @@ function sheetShopItem(id){
     <div class="field"><label>פרטים - דגם, מידה, צבע (מומלץ)</label><input id="shDet" value="${esc(it.details || '')}" placeholder="למשל: Nike Pegasus 41, מידה 44"></div>
     <div style="display:flex;gap:10px">
       <div class="field" style="flex:1"><label>מחיר יעד (₪)</label><input id="shTgt" type="number" inputmode="decimal" value="${it.target || ''}" placeholder="לא חובה"></div>
+      <div class="field" style="flex:1"><label>סוג</label><select id="shKind">${SHOP_KINDS.map(([k, l]) => `<option value="${k}" ${(it.kind || guessKind(it.name)) === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div class="field" style="flex:1"><label>עד מתי</label><select id="shWhen">${[['week', 'השבוע'], ['month', 'החודש'], ['later', 'לא דחוף']].map(([k, l]) => `<option value="${k}" ${it.when === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     </div>
     <button class="btn" data-shop="save" data-id="${id || ''}">שמור</button>`);
@@ -3523,7 +3537,7 @@ async function shopSearch(id){
   try {
     const key = LS.get('aiKey', '');
     const r = await fetch(DEALS_URL, {method: 'POST', headers: {'Content-Type': 'application/json', ...(key ? {'X-App-Key': key} : {})},
-      body: JSON.stringify({id: devId(), item: it.name, details: it.details, target: it.target, stores: S.stores || [], found: it.found || null})});
+      body: JSON.stringify({id: devId(), item: it.name, details: it.details, target: it.target, kind: it.kind || guessKind(it.name), stores: shopStores(S).filter(x => x.kinds.includes(it.kind || guessKind(it.name)) || x.kinds.includes('other')).map(x => x.host), found: it.found || null})});
     const o = await r.json().catch(() => ({}));
     if (r.status === 401) { const k = prompt('השרת מבקש מפתח (ה-APP_KEY שהגדרת ב-GitHub):'); if (k) { LS.set('aiKey', k.trim()); return shopSearch(id); } return; }
     if (r.status === 404 || r.status === 405) { toast('שרת החיפוש עוד לא הופעל'); return; }
@@ -3542,7 +3556,7 @@ function shopClick(d){
   if (d.shop === 'search') { shopSearch(id); return true; }
   if (d.shop === 'save') {
     const name = $('shName').value.trim(); if (!name) { toast('מה צריך לקנות?'); return true; }
-    const x = {name, details: $('shDet').value.trim(), target: +$('shTgt').value || 0, when: $('shWhen').value};
+    const x = {name, details: $('shDet').value.trim(), target: +$('shTgt').value || 0, when: $('shWhen').value, kind: $('shKind').value};
     const old = S.items.find(i => i.id === id);
     if (old) { if (old.name !== x.name || old.details !== x.details) delete old.res; Object.assign(old, x); }
     else S.items.push({id: 'w' + Date.now().toString(36), ...x, added: todayStr()});
@@ -3558,8 +3572,20 @@ function shopClick(d){
   if (d.shop === 'foundsave') { const it = S.items.find(i => i.id === id); const store = $('fdStore').value.trim(), price = +$('fdPrice').value || 0, url = $('fdUrl').value.trim();
     if (!it || !store || !price) { toast('צריך חנות ומחיר'); return true; }
     it.found = {store, price: Math.round(price), url: /^https?:\/\//.test(url) ? url : '', note: 'מצאת בעצמך', at: new Date().toISOString()};
-    const host = (url.match(/^https?:\/\/(?:www\.)?([^\/]+)/) || [])[1] || store; if (!S.stores.includes(host)) S.stores.push(host); S.stores = S.stores.slice(-12);
+    addStore(S, hostOf(url, store), it.kind || guessKind(it.name));
     shopSave(S); hideSheet(); render(); toast('✅ נשמר - החנות תיבדק בחיפושים הבאים'); return true; }
+  if (d.shop === 'stadd' || d.shop === 'stedit') { const st = d.shop === 'stedit' ? shopStores(S)[+id] : null;
+    openSheet(`<h3>${st ? 'סוג החנות' : '🏬 הוסף חנות'}</h3>
+      ${st ? `<div style="font-weight:700;margin-bottom:8px">${esc(st.host)}</div>` : `<div class="field"><label>קישור לאתר או שם החנות</label><input id="stHost" placeholder="https://www.arba4.co.il"></div>`}
+      <div class="muted" style="font-size:12.5px;margin-bottom:6px">באילו מוצרים לבדוק בה? (אפשר כמה)</div>
+      <div id="stKinds" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">${SHOP_KINDS.map(([k, l]) => `<label class="pill" style="cursor:pointer"><input type="checkbox" value="${k}" ${st && st.kinds.includes(k) ? 'checked' : ''} style="margin-left:4px">${l}</label>`).join('')}</div>
+      <button class="btn" data-shop="stsave" data-id="${st ? id : ''}">שמור</button>`); return true; }
+  if (d.shop === 'stsave') { const kinds = [...document.querySelectorAll('#stKinds input:checked')].map(x => x.value); if (!kinds.length) { toast('בחר לפחות סוג אחד'); return true; }
+    const L = shopStores(S);
+    if (id !== '' && L[+id]) L[+id].kinds = kinds; else { const host = hostOf($('stHost').value, $('stHost').value); if (!host) { toast('הזן קישור או שם'); return true; }
+      if (L.some(x => x.host.toLowerCase() === host.toLowerCase())) L.find(x => x.host.toLowerCase() === host.toLowerCase()).kinds = kinds; else L.push({host, kinds}); }
+    S.stores = L.slice(-20); shopSave(S); hideSheet(); render(); toast('✅ נשמר'); return true; }
+  if (d.shop === 'stdel') { const L = shopStores(S); L.splice(+id, 1); S.stores = L; shopSave(S); render(); return true; }
   if (d.shop === 'del') { if (!confirm('למחוק מהרשימה?')) return true; S.items = S.items.filter(i => i.id !== id); shopSave(S); render(); return true; }
   if (d.shop === 'bought') { const it = S.items.find(i => i.id === id); if (!it) return true;
     const o = (it.res?.offers || [])[0], b = it.found && (!o || it.found.price <= o.price) ? it.found : o;
@@ -3571,7 +3597,7 @@ function shopClick(d){
     if (String(id).startsWith('new:')) { const it = S.items.find(i => i.id === id.slice(4)); if (!it) return true;
       x.res = it.res || null; x.found = it.found || null; S.items = S.items.filter(i => i.id !== it.id); S.bought.push(x); }
     else { const old = S.bought[+id]; if (!old) return true; Object.assign(old, x); }
-    if (x.store || x.url) { const host = (x.url.match(/^https?:\/\/(?:www\.)?([^\/]+)/) || [])[1] || x.store; if (host && !S.stores.includes(host)) { S.stores.push(host); S.stores = S.stores.slice(-12); } }
+    if (x.store || x.url) addStore(S, hostOf(x.url, x.store), (S.items.find(i => i.id === String(id).slice(4)) || {}).kind || guessKind(x.name));
     const y = String(id).startsWith('new:') ? x : S.bought[+id]; y.saved = y.price && y.res?.market?.typical ? Math.round(y.res.market.typical - y.price) : 0;
     shopSave(S); hideSheet(); render(); toast('✅ נשמר'); return true; }
   if (d.shop === 'bdel') { if (!confirm('למחוק מהרשימה?')) return true; S.bought.splice(+id, 1); shopSave(S); hideSheet(); render(); return true; }

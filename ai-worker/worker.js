@@ -20,7 +20,7 @@ export default {
 const DEALS_SYS = `You are a careful shopping-deals researcher for a shopper in Israel. Use web search to find where the requested item can be bought NOW at the lowest real price, from stores that ship to Israel or have Israeli branches.
 How to search (use several different searches, not one):
 - Search in Hebrew AND in English, with the exact model, and add words like "מבצע", "אאוטלט", "sale", "outlet", "הנחה".
-- Always also check Israeli sports/fashion stores and outlets, e.g. arba4.co.il, shoesonline.co.il, Terminal X, Factory 54, Mega Sport, Foot Locker IL, the brand's Israeli site, KSP, Ivory, Bug, Zap listings; Amazon/AliExpress only if they ship to Israel with known shipping.
+- Also check the Israeli stores that fit the product type (given below as "stores to check"), and the brand's Israeli site; Zap price listings are useful for any type; Amazon/AliExpress only if they ship to Israel with known shipping. Don't waste searches on stores that don't sell this type of product.
 - If the shopper lists stores they trust, check each of them specifically (site: search).
 - If the shopper already found a price, try hard to beat it; if you can't, say so in "advice".
 Rules:
@@ -36,6 +36,10 @@ async function deals(req, env) {
   if (env.APP_KEY && req.headers.get('X-App-Key') !== env.APP_KEY) return json({ error: 'מפתח השרת לא נכון' }, 401);
   let b; try { b = await req.json(); } catch { return json({ error: 'bad json' }, 400); }
   const item = String(b.item || '').slice(0, 120).trim(), details = String(b.details || '').slice(0, 300), target = +b.target || 0, id = String(b.id || '').slice(0, 40);
+  const KIND = { wear: 'arba4.co.il, shoesonline.co.il, Terminal X, Factory 54, Foot Locker IL, Mega Sport, Next IL',
+    elec: 'KSP, Ivory, Bug, Payngo, Machsanei Hashmal, Zap, iDigital, Office Depot IL', home: 'IKEA IL, ACE, Home Center, Fox Home, Golf&Co, Zap, Machsanei Hashmal',
+    sport: 'Mega Sport, Decathlon IL, Foot Locker IL, Zap', other: 'Zap, KSP, Ivory, Terminal X' };
+  const kind = KIND[b.kind] ? b.kind : 'other';
   const stores = (Array.isArray(b.stores) ? b.stores : []).map(x => String(x).slice(0, 60)).slice(0, 12), found = b.found && +b.found.price > 0 ? {store: String(b.found.store || '').slice(0, 60), price: Math.round(+b.found.price)} : null;
   if (!item) return json({ error: 'אין מוצר' }, 400);
   const limit = +env.DEALS_LIMIT || 15; let key = null, used = 0;
@@ -44,7 +48,7 @@ async function deals(req, env) {
     used = +(await env.LIMITS.get(key)) || 0;
     if (used >= limit) return json({ error: `הגעת ל-${limit} חיפושים היום. נמשיך מחר` }, 429);
   }
-  const ask = `מוצר: ${item}${details ? `\nפרטים: ${details}` : ''}${target ? `\nמחיר יעד של הקונה: ${target} ש"ח` : ''}${stores.length ? `\nחנויות שהקונה סומך עליהן (לבדוק כל אחת): ${stores.join(', ')}` : ''}${found ? `\nהקונה כבר מצא: ${found.price} ש"ח ב-${found.store} - נסה למצוא זול יותר` : ''}`;
+  const ask = `מוצר: ${item}${details ? `\nפרטים: ${details}` : ''}${target ? `\nמחיר יעד של הקונה: ${target} ש"ח` : ''}\nstores to check for this type: ${KIND[kind]}${stores.length ? `\nחנויות שהקונה סומך עליהן (לבדוק כל אחת): ${stores.join(', ')}` : ''}${found ? `\nהקונה כבר מצא: ${found.price} ש"ח ב-${found.store} - נסה למצוא זול יותר` : ''}`;
   let messages = [{ role: 'user', content: ask }], out = {}, text = '';
   for (let turn = 0; turn < 3; turn++) {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST',
