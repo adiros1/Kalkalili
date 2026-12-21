@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.21-a';
+const APP_VERSION = '2026.12.21-b';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -500,7 +500,7 @@ function loansCard(list){
     <div class="kv" style="border-top:2px solid var(--line);font-size:16px"><b>סה"כ</b><b class="num" style="color:var(--red)">${fmt(L.total)}</b></div>
   </div>`;
 }
-const CO_NAME = {hapoalim: 'בנק הפועלים', visaCal: 'כאל', isracard: 'ישראכרט', max: 'מקס'};
+const CO_NAME = {hapoalim: 'בנק הפועלים', visaCal: 'כאל', isracard: 'ישראכרט', max: 'מקס', amex: 'אמריקן אקספרס'};
 function syncErrText(co, err){
   if (/INVALID_PASSWORD/.test(err)) return 'הסיסמה לא התקבלה - הרץ במחשב את setup.bat ועדכן אותה.';
   if (/CHANGE_PASSWORD/.test(err)) return 'האתר מבקש להחליף סיסמה - החלף באתר, ואז עדכן ב-setup.bat.';

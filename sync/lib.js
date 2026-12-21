@@ -16,6 +16,7 @@ const COMPANIES = {
   visaCal: { name: 'Visa Cal', fields: [['username', 'Username'], ['password', 'Password', true]] },
   isracard: { name: 'Isracard', fields: [['id', 'ID number (תעודת זהות)'], ['card6Digits', 'Last 6 digits of the card'], ['password', 'Password', true]] },
   max: { name: 'Max', fields: [['username', 'Username'], ['password', 'Password', true]] },
+  amex: { name: 'American Express', fields: [['id', 'ID number (תעודת זהות)'], ['card6Digits', 'Last 6 digits of the card'], ['password', 'Password', true]] },
 };
 
 // הצפנה עם DPAPI: רק המשתמש הזה במחשב הזה יכול לפענח. הסיסמאות לא נשמרות בטקסט גלוי בשום מקום.

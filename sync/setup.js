@@ -15,6 +15,21 @@ function line() { console.log('-'.repeat(60)); }
 
 async function main() {
   if (process.argv.includes('--schedule')) return scheduleOnly();
+  // הוספת חשבון אחד בלבד (למשל: node setup.js --add amex) - בלי לעבור שוב על כל השלבים
+  const ai = process.argv.indexOf('--add');
+  if (ai > -1) {
+    const id = process.argv[ai + 1], c = COMPANIES[id];
+    if (!c) { console.log('Unknown account. Options: ' + Object.keys(COMPANIES).join(', ')); process.exit(1); }
+    const cfg = loadConfig(); if (!cfg) { console.log('Run setup first.'); process.exit(1); }
+    console.log(`\n  Add ${c.name}\n`);
+    const creds = {};
+    for (const [f, label, hidden] of c.fields) creds[f] = await q(`  ${label}: `, hidden);
+    cfg.secrets[id] = creds; if (!cfg.companies.includes(id)) cfg.companies.push(id);
+    saveConfig(cfg); rl.close();
+    console.log('\nSaved (encrypted). Running a sync now...\n');
+    spawnSync(process.execPath, [path.join(__dirname, 'sync.js'), '--now'], { stdio: 'inherit' });
+    return;
+  }
   console.log('\n  KALKALILI SYNC - setup\n');
   console.log('  Your passwords are encrypted with Windows (DPAPI) and stored only on this computer,');
   console.log('  readable only by your Windows user. Nothing is sent anywhere except your own Google Sheet.\n');
