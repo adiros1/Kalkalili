@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.21-c';
+const APP_VERSION = '2026.12.27-a';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -371,7 +371,12 @@ function processData(){
   const pend = state.manual.filter(m => m.method === 'card' && m.type === 'expense'), real = TX.filter(t => !t.isBank && !t.manual && t.amount < 0), gone = [];
   pend.forEach(m => {
     const hit = real.find(t => Math.abs(-t.amount - m.amount) <= Math.max(1, m.amount * 0.02) && t.date >= addDays(m.date, -2) && t.date <= addDays(m.date, 4) && !t._pm);
-    if (hit) { hit._pm = 1; gone.push(m.id); return; }
+    if (hit) {
+      hit._pm = 1; if (hit.status !== 'pending') gone.push(m.id); // עסקה שעוד "בקליטה" בחברת האשראי - הרישום נשמר עד שהסופית מגיעה, כדי שהקטגוריה תעבור גם אליה
+      if (m.catSet && m.cat) { state.overrides[txKey(hit)] = m.cat; hit.cat = m.cat; LS.set('overrides', state.overrides); }
+      if (m.applyAll && m.cat) { state.merchant[hit.description] = m.cat; LS.set('merchant', state.merchant); }
+      return;
+    }
     TX.push({date: m.date, amount: -m.amount, description: m.desc, memo: '', category: '', account: 'pending', id: 'm_' + m.id, isBank: false, cardCharge: false,
       manual: true, pending: true, mid: m.id, cat: m.cat || 'אחר', note: '', installment: null});
   });
@@ -3050,6 +3055,7 @@ function sheetManual(type, id, method){
     </div>
     <div class="muted" id="mHint" style="margin-top:6px;line-height:1.5"></div>
     ${isInc ? '' : `<div style="margin-top:12px;font-weight:700">קטגוריה</div><div class="catgrid">${EXPENSE_CATS.map(c => `<button class="${m.cat === c ? 'on' : ''}" data-setcat="${esc(c)}"><b>${CATS[c].e}</b>${esc(c)}</button>`).join('')}</div>`}
+    ${isInc ? '' : `<label class="switch" id="mAllRow" style="display:none"><span>שמור גם לחיובים הבאים מהעסק הזה<div class="muted">גם כשהעסקה האמיתית תגיע מהאשראי</div></span><input type="checkbox" id="mAll" ${m.applyAll ? 'checked' : ''}></label>`}
     <label class="switch"><span>חוזר כל חודש<div class="muted">${isInc ? 'למשל קצבה קבועה' : 'למשל שכירות'}</div></span><input type="checkbox" id="mRec" ${m.recurring ? 'checked' : ''}></label>
     <div class="row2"><button class="btn" data-savemanual="${id || ''}" data-mtype="${m.type}">שמירה</button>
     ${id ? `<button class="btn ghost" data-delmanual="${id}" style="width:40%">מחיקה</button>` : ''}</div>`);
@@ -3059,6 +3065,7 @@ function sheetManual(type, id, method){
 function manualHint(){
   const h = $('mHint'); if (!h) return;
   const bank = $('sheet').dataset.mmethod === 'bank', inc = $('sheet').querySelector('[data-savemanual]').dataset.mtype === 'income';
+  { const a = $('mAllRow'); if (a) a.style.display = $('sheet').dataset.mmethod === 'card' ? '' : 'none'; }
   if ($('sheet').dataset.mmethod === 'card') { h.textContent = 'נספר מיד בתקציב ובמעקב היומי. כשהעסקה האמיתית תגיע מהכרטיס (אותו סכום, סביב אותו תאריך) - הרישום הזה יימחק לבד, בלי כפילות.'; const r = $('mRec'); if (r) { r.checked = false; r.closest('.switch').style.display = 'none'; } return; }
   { const r = $('mRec'); if (r) r.closest('.switch').style.display = ''; }
   h.textContent = bank ? (inc ? 'יופיע בתזרים העו"ש כהכנסה צפויה, וכשייכנס לבנק יסומן "התקבל ✓" (בלי לספור פעמיים)' : 'יופיע בתזרים העו"ש כחיוב צפוי')
@@ -3724,7 +3731,14 @@ document.addEventListener('click', e => {
     const desc = $('mDesc').value.trim(), amount = Math.abs(+$('mAmt').value), date = $('mDate').value || todayStr();
     if (!desc || !amount) { toast('צריך תיאור וסכום'); return; }
     const type = d.mtype, cat = type === 'expense' ? ($('sheet').querySelector('.catgrid button.on')?.dataset.setcat || 'אחר') : '';
-    const x = {id: d.savemanual || 'x' + Date.now(), type, desc, amount, date, method: $('sheet').dataset.mmethod, cat, recurring: $('mRec').checked};
+    const old = state.manual.find(y => y.id === d.savemanual) || {};
+    const x = {...old, id: d.savemanual || 'x' + Date.now(), type, desc, amount, date, method: $('sheet').dataset.mmethod, cat, recurring: $('mRec').checked};
+    // קנייה בכרטיס שעוד לא נקלטה: הקטגוריה שנבחרה (ו"לכל העסק") תעבור לעסקה האמיתית כשתגיע
+    if (x.method === 'card' && type === 'expense') {
+      if (!old.id || old.cat !== cat || old.src !== 'wallet') x.catSet = true;
+      x.applyAll = !!$('mAll')?.checked;
+      if (x.applyAll) { state.merchant[desc] = cat; LS.set('merchant', state.merchant); }
+    }
     const i = state.manual.findIndex(y => y.id === x.id); if (i >= 0) state.manual[i] = x; else state.manual.push(x);
     LS.set('manual', state.manual); processData(); closeSheet(); render(); toast('נשמר'); try { syncNative(true); } catch (e) {} return;
   }
