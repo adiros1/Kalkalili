@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.27-a';
+const APP_VERSION = '2026.12.30-a';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -1447,6 +1447,17 @@ function viewFixedExp(){
   </div>`).join('') || '<div class="card"><div class="empty">עוד לא זוהו הוצאות קבועות</div></div>'}
   <div class="muted" style="text-align:center;margin:4px 0 12px">קבועות = שכירות, הלוואות, ביטוח, תקשורת, מנויים ועמלות. ${isNext ? 'התחזית לפי מה שירד במחזור הנוכחי.' : 'נמשך מהמחזור הקודם ומהמחזור הנוכחי.'}</div>`;
 }
+// פירוט חיוב אשראי בתאריך מסוים: כל העסקאות שמרכיבות אותו
+function sheetCharge(acc, d){
+  const L = TX.filter(t => t.account === acc && t.amount < 0 && (t.chargeDate || t.date) === d).sort((a, b) => b.date.localeCompare(a.date));
+  const sum = L.reduce((s, t) => s - t.amount, 0), today = todayStr();
+  const row = t => `<div class="kv" data-tx="${esc(txKey(t))}" style="cursor:pointer"><span>${CATS[t.cat]?.e || ''} ${esc(t.description)}${t.installment ? ` <span class="tag">${t.installment}</span>` : ''}<div class="muted" style="font-size:12px">${esc(t.cat)} · נקנה ב-${dm(t.date)}</div></span><b class="num">${fmt2(-t.amount)}</b></div>`;
+  openSheet(`<h2>💳 ${esc(accLabel(acc))}</h2>
+    <div class="muted">${d <= today ? 'ירד' : 'יורד'} ב-${dm(d)} · ${dayLabel(d)}</div>
+    <div class="num" style="font-size:30px;font-weight:800;margin:6px 0 12px">${fmt2(sum)}</div>
+    ${L.map(row).join('') || '<div class="empty">לא נמצאו עסקאות לחיוב הזה</div>'}
+    <div class="muted" style="margin-top:10px">לחיצה על עסקה פותחת אותה - שם אפשר לשנות קטגוריה</div>`);
+}
 function viewCards(){
   const raw = state.cache?.transactions || [], today = todayStr(), mk = expCycMk();
   const a = cycleStartDate(mk), b = addDays(cycleStartDate(nextMonth(mk)), -1);
@@ -1474,7 +1485,7 @@ function viewCards(){
   </div>
   ${per.map(c => `<div class="card">
     <h3><span data-cardname="${esc(c.acc)}" style="cursor:pointer;color:var(--text);font-size:16px;font-weight:700">💳 ${esc(accLabel(c.acc))} <span style="font-size:12px;color:var(--accent2);font-weight:500">✎</span></span></h3>
-    ${c.next.length ? c.next.map(d => `<div class="kv"><span>${d <= today ? 'ירד ב-' : 'יורד ב-'}<b class="num" style="color:var(--text)">${dm(d)}</b><div style="font-size:11.5px;color:var(--dim)">${dayLabel(d)}</div></span><span style="text-align:left"><b class="num" style="font-size:18px">${fmt(c.upcoming[d])}</b><div style="font-size:11.5px;color:${d <= today ? 'var(--green)' : 'var(--amber)'}">${d <= today ? 'ירד ✓' : 'צפוי'}</div></span></div>`).join('')
+    ${c.next.length ? c.next.map(d => `<div class="kv" data-chg="${esc(c.acc)}|${d}" style="cursor:pointer"><span>${d <= today ? 'ירד ב-' : 'יורד ב-'}<b class="num" style="color:var(--text)">${dm(d)}</b><div style="font-size:11.5px;color:var(--dim)">${dayLabel(d)}</div></span><span style="text-align:left"><b class="num" style="font-size:18px">${fmt(c.upcoming[d])}</b><div style="font-size:11.5px;color:${d <= today ? 'var(--green)' : 'var(--amber)'}">${d <= today ? 'ירד ✓' : 'צפוי'}</div></span></div>`).join('')
       : '<div style="color:var(--muted);font-size:13.5px;padding:4px 0">אין חיוב במחזור הזה</div>'}
     ${c.later ? `<div style="font-size:12.5px;color:var(--muted);margin-top:4px">ועוד <span class="num">${fmt(c.later)}</span> בתשלומים במחזורים הבאים</div>` : ''}
     <div style="font-weight:600;font-size:13.5px;color:var(--muted);margin:14px 0 2px">העסקאות בחיוב הזה</div>
@@ -3660,7 +3671,7 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-bulk],[data-dday],[data-flow],[data-rl],[data-shop],[data-subsc],[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-bulk],[data-chg],[data-dday],[data-flow],[data-rl],[data-shop],[data-subsc],[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.dday) { sheetDay(d.dday); return; }
@@ -3698,6 +3709,7 @@ document.addEventListener('click', e => {
   if (d.go) { if (d.sub) state.expTab = d.sub; goTab(d.go); return; }
   if (d.cat) { state.catFilter = d.cat; goTab('tx'); return; }
   if (d.chip !== undefined) { state.catFilter = d.chip || null; render(); return; }
+  if (d.chg) { sheetCharge(...d.chg.split('|')); return; }
   if (d.tx) { const t = TX.find(x => txKey(x) === d.tx); if (t?.manual) { const m = state.manual.find(x => x.id === t.mid); if (m) { sheetManual(m.type, m.id); return; } } sheetTx(d.tx); return; }
   if (d.budget) { pickedCat = null; sheetBudget(d.budget); return; }
   if (d.goal) { sheetGoal(d.goal); return; }
