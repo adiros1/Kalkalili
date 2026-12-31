@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.30-a';
+const APP_VERSION = '2026.12.31-a';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -235,7 +235,9 @@ const LS = {
 const state = {
   cfg: LS.get('cfg', null),            // {url, token}
   cache: (c => c && Object.assign(c, {transactions: dedupeTx(c.transactions)}))(LS.get('cache', null)),        // {updated, transactions}
-  overrides: LS.get('overrides', {}),  // key -> category (תנועה בודדת)
+  overrides: LS.get('overrides', {}),
+  dealCats: LS.get('dealCats', {}),   // חשבון|מזהה עסקה -> קטגוריה (כל התשלומים של עסקה)
+  notSubs: LS.get('notSubs', {}),     // עסקים שסומנו 'זה לא מנוי'  // key -> category (תנועה בודדת)
   notes: LS.get('notes', {}),          // key -> הערה חופשית לתנועה
   splits: LS.get('splits', {}),        // key -> [{cat, amount, note}] פיצול תנועה לכמה קטגוריות
   merchant: LS.get('merchant', {}),    // שם עסק -> category (כולל תנועות עתידיות)
@@ -288,6 +290,7 @@ function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add(
 
 function categorize(t){
   if (state.overrides[txKey(t)]) return state.overrides[txKey(t)];
+  if (t.type === 'installments' && t.id && state.dealCats[t.account + '|' + t.id]) return state.dealCats[t.account + '|' + t.id];
   if (state.merchant[t.description]) return state.merchant[t.description];
   if (t.amount > 0) return 'הכנסות';
   const text = `${t.description} ${t.memo}`;
@@ -370,10 +373,18 @@ function processData(){
   // קנייה בכרטיס שעוד לא נקלטה (למשל דיירקט): נספרת עד שהעסקה האמיתית מגיעה, ואז נמחקת לבד
   const pend = state.manual.filter(m => m.method === 'card' && m.type === 'expense'), real = TX.filter(t => !t.isBank && !t.manual && t.amount < 0), gone = [];
   pend.forEach(m => {
-    const hit = real.find(t => Math.abs(-t.amount - m.amount) <= Math.max(1, m.amount * 0.02) && t.date >= addDays(m.date, -2) && t.date <= addDays(m.date, 4) && !t._pm);
+    const near = a => Math.abs(a - m.amount) <= Math.max(1, m.amount * 0.02);
+    // קנייה בתשלומים: בארנק רואים את הסכום המלא, מהאשראי מגיע תשלום - משווים גם לסכום העסקה המלא
+    const hit = real.find(t => (near(-t.amount) || (t.installment && t.originalAmount && near(Math.abs(+t.originalAmount)))) && t.date >= addDays(m.date, -2) && t.date <= addDays(m.date, 4) && !t._pm);
     if (hit) {
       hit._pm = 1; if (hit.status !== 'pending') gone.push(m.id); // עסקה שעוד "בקליטה" בחברת האשראי - הרישום נשמר עד שהסופית מגיעה, כדי שהקטגוריה תעבור גם אליה
-      if (m.catSet && m.cat) { state.overrides[txKey(hit)] = m.cat; hit.cat = m.cat; LS.set('overrides', state.overrides); }
+      if (m.catSet && m.cat) {
+        state.overrides[txKey(hit)] = m.cat; hit.cat = m.cat; LS.set('overrides', state.overrides);
+        if (hit.installment && hit.id) { // כל התשלומים של אותה עסקה - גם אלה שעוד יגיעו
+          state.dealCats[hit.account + '|' + hit.id] = m.cat; LS.set('dealCats', state.dealCats);
+          TX.forEach(x => { if (x.account === hit.account && x.id === hit.id && x.installment) x.cat = m.cat; });
+        }
+      }
       if (m.applyAll && m.cat) { state.merchant[hit.description] = m.cat; LS.set('merchant', state.merchant); }
       return;
     }
@@ -2637,8 +2648,10 @@ function interestCard(){
 }
 // שומר המנויים: התייקרות, חיוב כפול, וכמה זה בשנה
 function subsCard(){
-  const today = todayStr(), list = TX.filter(t => t.amount < 0 && ['מנויים', 'תקשורת'].includes(t.cat) && t.date > addDays(today, -100));
+  // תשלומים של קנייה הם לא מנוי; בתקשורת - רק עסק שחויב בשני חודשים שונים לפחות
+  const today = todayStr(), list = TX.filter(t => t.amount < 0 && !t.installment && ['מנויים', 'תקשורת'].includes(t.cat) && t.date > addDays(today, -100) && !state.notSubs[subKey(t.description)]);
   const g = {}; list.forEach(t => { const k = subKey(t.description); (g[k] = g[k] || []).push(t); });
+  Object.keys(g).forEach(k => { const ts = g[k]; if (ts.every(t => t.cat === 'תקשורת') && new Set(ts.map(t => t.date.slice(0, 7))).size < 2) delete g[k]; });
   const subs = Object.entries(g).map(([key, ts]) => { ts.sort((a, b) => a.date.localeCompare(b.date)); const last = ts[ts.length - 1], prev = ts[ts.length - 2], name = last.description.trim();
     // חיוב כפול = שני חיובים בהפרש של פחות מ-20 יום (לא "באותו מחזור" - מחזור 16-15 תופס בטעות שני חודשים קלנדריים)
     const dup = !!prev && (new Date(last.date) - new Date(prev.date)) / 864e5 < 20;
@@ -2670,7 +2683,8 @@ function sheetSub(key){
       <div class="stat" style="flex:1"><div class="muted">ממוצע לחודש</div><b class="num">${fmt(avg)}</b><div class="muted" style="font-size:12px">= ${fmt(avg * 12)} בשנה</div></div></div>
     ${close.length ? `<div class="pill bad" style="white-space:normal;margin-bottom:10px">⚠️ שני חיובים בהפרש של פחות מ-20 יום: ${close.map(t => { const n = ts[ts.indexOf(t) + 1]; return `${dm(n.date)} ${fmt(-n.amount)} + ${dm(t.date)} ${fmt(-t.amount)}`; }).join(' · ')}. אם זה לא שני מנויים שונים - כדאי לבדוק מול החברה.</div>` : ''}
     <div style="font-weight:700;margin:6px 0">כל החיובים</div>
-    ${ts.map(t => `<div class="kv"><span>${dayLabel(t.date)}<div class="muted" style="font-size:12px">${esc(accLabel(t.account))}${t.memo ? ' · ' + esc(t.memo) : ''}</div></span><b class="num">${fmt(-t.amount)}</b></div>`).join('')}`);
+    ${ts.map(t => `<div class="kv"><span>${dayLabel(t.date)}<div class="muted" style="font-size:12px">${esc(accLabel(t.account))}${t.memo ? ' · ' + esc(t.memo) : ''}</div></span><b class="num">${fmt(-t.amount)}</b></div>`).join('')}
+    <button class="btn ghost" style="width:100%;margin-top:14px" data-notsub="${esc(key)}">🚫 זה לא מנוי - להסתיר מהרשימה</button>`);
 }
 // איפה הסופר "זול" לך - לפי הקניות שלך
 const CHAINS = [['רמי לוי', /רמי לוי/], ['אושר עד', /אושר עד/], ['ויקטורי', /ויקטורי/], ['יוחננוף', /יוחננוף/], ['שופרסל', /שופרסל|shufersal/i], ['קרפור', /קרפור|carrefour|יינות ביתן/i], ['AM:PM', /am:?pm|אם פם/i], ['טיב טעם', /טיב טעם/], ['חצי חינם', /חצי חינם/], ['מגה/סיטי', /מגה|city|סיטי/i]];
@@ -3671,7 +3685,7 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-bulk],[data-chg],[data-dday],[data-flow],[data-rl],[data-shop],[data-subsc],[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-bulk],[data-chg],[data-notsub],[data-dday],[data-flow],[data-rl],[data-shop],[data-subsc],[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.dday) { sheetDay(d.dday); return; }
@@ -3709,6 +3723,7 @@ document.addEventListener('click', e => {
   if (d.go) { if (d.sub) state.expTab = d.sub; goTab(d.go); return; }
   if (d.cat) { state.catFilter = d.cat; goTab('tx'); return; }
   if (d.chip !== undefined) { state.catFilter = d.chip || null; render(); return; }
+  if (d.notsub) { state.notSubs[d.notsub] = 1; LS.set('notSubs', state.notSubs); closeSheet(); render(); toast('הוסר משומר המנויים'); return; }
   if (d.chg) { sheetCharge(...d.chg.split('|')); return; }
   if (d.tx) { const t = TX.find(x => txKey(x) === d.tx); if (t?.manual) { const m = state.manual.find(x => x.id === t.mid); if (m) { sheetManual(m.type, m.id); return; } } sheetTx(d.tx); return; }
   if (d.budget) { pickedCat = null; sheetBudget(d.budget); return; }
