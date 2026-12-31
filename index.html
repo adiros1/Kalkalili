@@ -164,7 +164,7 @@ nav button.on .i{filter:none}
    כלכלילי - אפליקציית ניהול כספים אישית
    ========================================================= */
 
-const APP_VERSION = '2026.12.31-a';
+const APP_VERSION = '2026.12.31-b';
 // ---------- קטגוריות ----------
 const CATS = {
   'סופר':          {e:'🛒', c:'#34D399'},
@@ -237,7 +237,8 @@ const state = {
   cache: (c => c && Object.assign(c, {transactions: dedupeTx(c.transactions)}))(LS.get('cache', null)),        // {updated, transactions}
   overrides: LS.get('overrides', {}),
   dealCats: LS.get('dealCats', {}),   // חשבון|מזהה עסקה -> קטגוריה (כל התשלומים של עסקה)
-  notSubs: LS.get('notSubs', {}),     // עסקים שסומנו 'זה לא מנוי'  // key -> category (תנועה בודדת)
+  notSubs: LS.get('notSubs', {}),
+  cancelledSubs: LS.get('cancelledSubs', {}), // מנוי שסומן 'בוטל' -> תאריך החיוב האחרון; חיוב חדש אחריו מחזיר אותו     // עסקים שסומנו 'זה לא מנוי'  // key -> category (תנועה בודדת)
   notes: LS.get('notes', {}),          // key -> הערה חופשית לתנועה
   splits: LS.get('splits', {}),        // key -> [{cat, amount, note}] פיצול תנועה לכמה קטגוריות
   merchant: LS.get('merchant', {}),    // שם עסק -> category (כולל תנועות עתידיות)
@@ -2649,7 +2650,7 @@ function interestCard(){
 // שומר המנויים: התייקרות, חיוב כפול, וכמה זה בשנה
 function subsCard(){
   // תשלומים של קנייה הם לא מנוי; בתקשורת - רק עסק שחויב בשני חודשים שונים לפחות
-  const today = todayStr(), list = TX.filter(t => t.amount < 0 && !t.installment && ['מנויים', 'תקשורת'].includes(t.cat) && t.date > addDays(today, -100) && !state.notSubs[subKey(t.description)]);
+  const today = todayStr(), list = TX.filter(t => t.amount < 0 && !t.installment && ['מנויים', 'תקשורת'].includes(t.cat) && t.date > addDays(today, -100) && !state.notSubs[subKey(t.description)] && !(state.cancelledSubs[subKey(t.description)] >= t.date));
   const g = {}; list.forEach(t => { const k = subKey(t.description); (g[k] = g[k] || []).push(t); });
   Object.keys(g).forEach(k => { const ts = g[k]; if (ts.every(t => t.cat === 'תקשורת') && new Set(ts.map(t => t.date.slice(0, 7))).size < 2) delete g[k]; });
   const subs = Object.entries(g).map(([key, ts]) => { ts.sort((a, b) => a.date.localeCompare(b.date)); const last = ts[ts.length - 1], prev = ts[ts.length - 2], name = last.description.trim();
@@ -2657,12 +2658,16 @@ function subsCard(){
     const dup = !!prev && (new Date(last.date) - new Date(prev.date)) / 864e5 < 20;
     const up = prev && -last.amount > -prev.amount * 1.03 && -last.amount - -prev.amount >= 2 ? {from: -prev.amount, to: -last.amount} : null;
     const dupDates = dup ? [dm(prev.date), dm(last.date)] : [];
-    return {key, name, cat: last.cat, amt: -last.amount, up, dup, dupDates}; }).sort((a, b) => b.amt - a.amt);
+    return {key, name, cat: last.cat, amt: -last.amount, up, dup, dupDates, last: last.date, stale: last.date < addDays(today, -40)}; }).sort((a, b) => b.amt - a.amt);
   if (!subs.length) return '';
+  // מנוי שלא חויב 40+ יום - כנראה בוטל: לא נספר בסכום, מוצג בנפרד למטה
+  const stale = subs.filter(x => x.stale); subs.splice(0, subs.length, ...subs.filter(x => !x.stale));
   const total = subs.reduce((s, x) => s + x.amt, 0), flags = subs.filter(x => x.up || x.dup);
   return `<div class="card"><h3>🛡️ שומר המנויים <span class="num" style="color:var(--text)">${fmt(total)}/חודש</span></h3>
     <div style="font-size:12.5px;color:var(--muted);margin:-4px 0 8px">= ${fmt(total * 12)} בשנה${flags.length ? ` · <b style="color:var(--amber)">${flags.length} לבדיקה</b>` : ''}</div>
     ${subs.map(x => `<div class="kv" data-subsc="${esc(x.key)}" style="cursor:pointer"><span>${CATS[x.cat]?.e || ''} ${esc(x.name)}${x.up ? `<div style="font-size:12px;color:var(--amber)">⬆️ התייקר מ-${fmt(x.up.from)} ל-${fmt(x.up.to)}</div>` : ''}${x.dup ? `<div style="font-size:12px;color:var(--red)">⚠️ חויב פעמיים בהפרש קצר: ${x.dupDates.join(', ')}</div>` : ''}</span><b class="num">${fmt(x.amt)} ‹</b></div>`).join('')}
+    ${stale.length ? `<div style="font-size:12.5px;color:var(--muted);margin:12px 0 2px">⏸️ לא חויבו לאחרונה · בוטלו?</div>
+      ${stale.map(x => `<div class="kv" data-subsc="${esc(x.key)}" style="cursor:pointer;opacity:.6"><span>${CATS[x.cat]?.e || ''} ${esc(x.name)}<div class="muted" style="font-size:12px">חיוב אחרון ${dm(x.last)} · לא נספר בסכום</div></span><b class="num">${fmt(x.amt)} ›</b></div>`).join('')}` : ''}
     <div style="font-size:12px;color:var(--dim);margin-top:6px">לחץ על מנוי לכל החיובים שלו</div>
     <div style="font-size:12px;color:var(--dim);margin-top:8px">💡 מנוי שלא השתמשת בו החודש? כל ביטול = ×12 בשנה.</div></div>`;
 }
@@ -2684,6 +2689,7 @@ function sheetSub(key){
     ${close.length ? `<div class="pill bad" style="white-space:normal;margin-bottom:10px">⚠️ שני חיובים בהפרש של פחות מ-20 יום: ${close.map(t => { const n = ts[ts.indexOf(t) + 1]; return `${dm(n.date)} ${fmt(-n.amount)} + ${dm(t.date)} ${fmt(-t.amount)}`; }).join(' · ')}. אם זה לא שני מנויים שונים - כדאי לבדוק מול החברה.</div>` : ''}
     <div style="font-weight:700;margin:6px 0">כל החיובים</div>
     ${ts.map(t => `<div class="kv"><span>${dayLabel(t.date)}<div class="muted" style="font-size:12px">${esc(accLabel(t.account))}${t.memo ? ' · ' + esc(t.memo) : ''}</div></span><b class="num">${fmt(-t.amount)}</b></div>`).join('')}
+    ${last.date < addDays(todayStr(), -40) ? `<button class="btn" style="width:100%;margin-top:14px" data-subdone="${esc(key)}|${last.date}">✅ בוטל - להסיר (אם יחויב שוב, יחזור לרשימה)</button>` : ''}
     <button class="btn ghost" style="width:100%;margin-top:14px" data-notsub="${esc(key)}">🚫 זה לא מנוי - להסתיר מהרשימה</button>`);
 }
 // איפה הסופר "זול" לך - לפי הקניות שלך
@@ -3685,7 +3691,7 @@ function saveNote(key){
 // ---------- אירועים ----------
 let pickedCat = null;
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-bulk],[data-chg],[data-notsub],[data-dday],[data-flow],[data-rl],[data-shop],[data-subsc],[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
+  const el = e.target.closest('[data-bulk],[data-chg],[data-notsub],[data-subdone],[data-dday],[data-flow],[data-rl],[data-shop],[data-subsc],[data-tab],[data-act],[data-go],[data-tx],[data-cat],[data-chip],[data-budget],[data-goal],[data-setcat],[data-savecat],[data-applyall],[data-newcat],[data-addcat],[data-wmode],[data-wbuf],[data-wpay],[data-wfrom],[data-miextra],[data-savemi],[data-insight],[data-catdetail],[data-merchant],[data-mutestale],[data-afcat],[data-mc],[data-ec],[data-tog],[data-hs],[data-hsgo],[data-worth],[data-rate],[data-savetags],[data-addtag],[data-tagsheet],[data-refund],[data-refdone],[data-askq],[data-split],[data-spadd],[data-spsave],[data-spclear],[data-geo],[data-geosale],[data-geodel],[data-gsdays],[data-garad],[data-exptab],[data-expcyc],[data-cardname],[data-savecardname],[data-addmanual],[data-manual],[data-mmethod],[data-savemanual],[data-delmanual],[data-pickcat],[data-savebudget],[data-delbudget],[data-savegoal],[data-delgoal],[data-addgoal],[data-debt],[data-savedebt],[data-deldebt],[data-paydebt]');
   if (!el) return;
   const d = el.dataset;
   if (d.dday) { sheetDay(d.dday); return; }
@@ -3723,6 +3729,7 @@ document.addEventListener('click', e => {
   if (d.go) { if (d.sub) state.expTab = d.sub; goTab(d.go); return; }
   if (d.cat) { state.catFilter = d.cat; goTab('tx'); return; }
   if (d.chip !== undefined) { state.catFilter = d.chip || null; render(); return; }
+  if (d.subdone) { const [k, ld] = d.subdone.split('|'); state.cancelledSubs[k] = ld; LS.set('cancelledSubs', state.cancelledSubs); closeSheet(); render(); toast('סומן כבוטל ✅'); return; }
   if (d.notsub) { state.notSubs[d.notsub] = 1; LS.set('notSubs', state.notSubs); closeSheet(); render(); toast('הוסר משומר המנויים'); return; }
   if (d.chg) { sheetCharge(...d.chg.split('|')); return; }
   if (d.tx) { const t = TX.find(x => txKey(x) === d.tx); if (t?.manual) { const m = state.manual.find(x => x.id === t.mid); if (m) { sheetManual(m.type, m.id); return; } } sheetTx(d.tx); return; }
